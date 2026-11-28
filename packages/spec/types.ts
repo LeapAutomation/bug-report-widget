@@ -9,6 +9,8 @@ export type Kind = "bug" | "feature";
 export type Priority = "now" | "next" | "later";
 export type Product = "PikPak" | "Seal" | "Placement" | "Internal";
 export type App = "stoppages" | "fleet" | "report" | "placements" | "sealviewer" | "leaphq";
+/** Contract v4: the conversation rows of a report's audit. */
+export type AuditKind = "question" | "answer" | "note";
 
 export interface TranscriptTurn {
   ts?: string;
@@ -66,6 +68,12 @@ export interface BugSummary {
   votes?: number;
   /** Whether the caller has voted (backends 3.3.0; the Python backend only). */
   myVote?: boolean;
+  /** Contract v4 (backends 3.4.0; Python only). "reporter" from an ask until the answer or a close; null on a v3 record. */
+  awaiting?: "reporter" | null;
+  /** When the open question was asked; null when nothing is awaited. */
+  awaitingSince?: string | null;
+  /** The reporter's latest message no triager has marked read (POST /bugs/{id}/read clears it). */
+  unread?: "answer" | "note" | null;
 }
 
 export interface AuditEntry {
@@ -75,7 +83,10 @@ export interface AuditEntry {
   changedByName?: string;
   fromStatus: Status | null;
   toStatus: Status;
+  /** The text, on a question, answer or note row. */
   note?: string;
+  /** Contract v4: "question" | "answer" | "note"; null on every other row (and on a v3 row). */
+  kind?: AuditKind | null;
 }
 
 export interface Bug extends BugSummary {
@@ -88,7 +99,7 @@ export interface Bug extends BugSummary {
   canNotify?: boolean;
   /** Whether the caller may triage: the app's `is_admin` answer (backends 3.3.0; the Python backend only). */
   canTriage?: boolean;
-  /** PATCH response only, when `notify` was requested (backends 2.2.0). */
+  /** PATCH with `notify` (backends 2.2.0) and POST /bugs/{id}/ask (3.4.0) responses only. */
   notified?: Notified;
   audit: AuditEntry[];
 }
@@ -133,6 +144,26 @@ export interface BugPatch {
   changedBy?: string;
   changedByName?: string;
   notify?: boolean;
+}
+
+/** POST /bugs/{id}/ask body: an admin asks the reporter (backends 3.4.0). ≤ 2000 chars. */
+export interface BugAsk {
+  question: string;
+}
+
+/** POST /bugs/{id}/answer body: the reporter only (backends 3.4.0). ≤ 2000 chars. */
+export interface BugAnswer {
+  answer: string;
+}
+
+/** POST /bugs/{id}/note body: the reporter only, on their open report (backends 3.4.0). ≤ 2000 chars. */
+export interface BugNote {
+  note: string;
+}
+
+/** POST /bugs/{id}/read body (optional): the `changedAt` of the latest answer or note shown (backends 3.4.0). */
+export interface BugRead {
+  seen?: string;
 }
 
 export interface ApiError {

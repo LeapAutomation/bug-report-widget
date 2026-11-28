@@ -254,6 +254,162 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /bugs/{id}/ask:
+    parameters:
+      - $ref: "#/components/parameters/BugId"
+    post:
+      summary: Ask the reporter a question (admin; backends 3.4.0, Python only)
+      description: |
+        Writes the question as an audit row (`kind: question`), sets `awaiting` to "reporter" and
+        `awaitingSince` to now, then emails the reporter the question with a link that opens the widget's
+        reply box (the report's page with `report=<id>&reply=1`). The status does not change. The write
+        comes first; a failed send never undoes it and is its own audit row, as for closing. The
+        response carries `notified`. Asking again replaces the wait (and its one reminder).
+        One reminder email follows after report-contract.json `reminderAfterDays` if the question is
+        still unanswered: `bug_report.ask.send_reminders`, run by the service's scheduled job.
+      operationId: askReporter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question:
+                  type: string
+                  maxLength: 2000
+                  description: The question. At most 2000 characters (report-contract.json `limits.messageMaxChars`); longer is a 400, never cut.
+      responses:
+        "200":
+          description: The report as the caller now sees it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bug" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: Not an admin
+        "409":
+          description: The report is resolved or declined, has no reporter address, or this server cannot email (the UI's `canNotify` is false).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /bugs/{id}/answer:
+    parameters:
+      - $ref: "#/components/parameters/BugId"
+    post:
+      summary: The reporter answers the open question (backends 3.4.0, Python only)
+      description: |
+        Only the report's own reporter (`actorEmail`, compared without case, as the caller is checked for
+        what a non-admin may see); anyone else, an admin included, gets the 404 a missing report gets.
+        Writes the answer as an audit row (`kind: answer`), clears `awaiting` and `awaitingSince`, and sets
+        `unread` to "answer". Nobody is emailed: the triage queue shows it.
+      operationId: answerQuestion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer:
+                  type: string
+                  maxLength: 2000
+                  description: The answer. At most 2000 characters (report-contract.json `limits.messageMaxChars`); longer is a 400, never cut.
+      responses:
+        "200":
+          description: The report as the caller now sees it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bug" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: No question is waiting (`awaiting` is null), or the report is resolved or declined.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /bugs/{id}/note:
+    parameters:
+      - $ref: "#/components/parameters/BugId"
+    post:
+      summary: The reporter adds a note to their own open report (backends 3.4.0, Python only)
+      description: |
+        Any time, asked or not. The reporter only, with the same 404 for anyone else as /answer.
+        Writes an audit row (`kind: note`) and sets `unread` to "note". Nobody is emailed.
+      operationId: addNote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note:
+                  type: string
+                  maxLength: 2000
+                  description: The note. At most 2000 characters (report-contract.json `limits.messageMaxChars`); longer is a 400, never cut.
+      responses:
+        "200":
+          description: The report as the caller now sees it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bug" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: The report is resolved or declined.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /bugs/{id}/read:
+    parameters:
+      - $ref: "#/components/parameters/BugId"
+    post:
+      summary: Mark the reporter's latest answer or note read (admin; backends 3.4.0, Python only)
+      description: |
+        Sets `unread` to null. A read marker, so no audit row; calling it again is a no-op 200.
+        With `seen` (the `changedAt` of the latest answer or note the triager was shown), it is cleared only
+        if nothing newer has arrived since; otherwise 409 and the marker stays.
+      operationId: markRead
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seen:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bug" }
+        "403":
+          description: Not an admin
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The reporter wrote again after `seen`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /bugs/{id}/screenshot:
     parameters:
       - $ref: "#/components/parameters/BugId"
@@ -469,6 +625,21 @@ components:
         myVote:
           type: boolean
           description: A caller field, like `canNotify`, not a property of the report. Whether the caller has voted (3.3.0; the Python backend only). False when nobody is signed in; never answered for the app's default actor.
+        awaiting:
+          type: string
+          nullable: true
+          enum: [reporter]
+          description: Contract v4 (backends 3.4.0; the Python backend only). "reporter" from POST /bugs/{id}/ask until the reporter answers or the report is closed; null otherwise, and on a v3 record. Not a status.
+        awaitingSince:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the open question was asked (v4); null when nothing is awaited.
+        unread:
+          type: string
+          nullable: true
+          enum: [answer, note]
+          description: The kind of the reporter's latest answer or note that no triager has marked read (v4). POST /bugs/{id}/read clears it; a GET never does.
 
     Bug:
       allOf:
@@ -490,7 +661,7 @@ components:
                 email the reporter and the report has an `actorEmail`.
             notified:
               type: object
-              description: PATCH response only, when `notify` was requested.
+              description: PATCH responses when `notify` was requested, and POST /bugs/{id}/ask responses (3.4.0).
               required: [ok, to]
               properties:
                 ok: { type: boolean }
@@ -518,7 +689,14 @@ components:
             - $ref: "#/components/schemas/Status"
             - type: "null"
         toStatus: { $ref: "#/components/schemas/Status" }
-        note: { type: string }
+        note:
+          type: string
+          description: Why, or what changed; on a question, answer or note row, the text itself.
+        kind:
+          type: string
+          nullable: true
+          enum: [question, answer, note]
+          description: Contract v4 (backends 3.4.0). A row of the conversation with the reporter (from = to = the status at the time); null on every other row and on a v3 row.
 
     Voted:
       type: object

@@ -60,6 +60,18 @@ Additive; a v2 record and a v2 client work unchanged. See `report-contract.json`
 - `POST` / `DELETE /bugs/{id}/vote`: any signed-in caller, one vote per person.
 - `GET /bugs` filters `app`, `kind`, `area`, `priority`.
 
+## Contract v4: ask the reporter (backends 3.4.0, widget 1.7.0, triage-ui 1.2.0)
+
+Additive; a v3 record reads back with the new fields null, and a v3 audit row with `kind` null. Statuses and
+transitions are unchanged: waiting on the reporter is a field, not a status. See `report-contract.json` (`_v4`,
+`awaitingValues`, `auditKinds`, `unreadValues`, `reminderAfterDays`, `limits.messageMaxChars`).
+
+- `awaiting` (null | "reporter"), `awaitingSince`, `unread` (null | "answer" | "note") on every summary.
+- `kind` (null | "question" | "answer" | "note") on every audit row; the text is the row's `note`.
+- `POST /bugs/{id}/ask` (admin), `/answer` and `/note` (the reporter only; 404 for anyone else), `/read` (admin).
+- One reminder email 7 days after an unanswered question (`bug_report.ask.send_reminders`, run by a scheduled job).
+- Python backend only: the Node backend has no mailer and no live consumer, so it is documented, not ported.
+
 ## People are named; closing can email the reporter (backends 2.2.0)
 
 All additive and optional, so older data and older clients keep working:

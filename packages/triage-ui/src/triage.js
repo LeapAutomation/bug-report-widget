@@ -41,6 +41,13 @@
   };
   var REASON_REQUIRED_FOR = ["declined"];
   var KINDS = ["bug", "feature"];
+  // Contract v4: the conversation with the reporter. Asking, answering and
+  // noting are refused on a closed report (closedStatuses).
+  var CLOSED_STATUSES = ["resolved", "declined"];
+  var AUDIT_KINDS = ["question", "answer", "note"];
+  var MESSAGE_MAX_CHARS = 2000;
+  var UNREAD_LABEL = { answer: "Answered", note: "New note" };
+  var SAID = { question: "asked", answer: "answered", note: "added a note" };
   var OPEN_TRIAGED = "open+triaged";
   var LABEL = {
     open: "Reopen", triaged: "Mark triaged",
@@ -57,9 +64,47 @@
     return String(iso || "").slice(0, 10) || "—";
   }
 
+  // The display name the spec README defines: the stored name, else one made
+  // from the address ("chris.hamblin@x" -> "Chris Hamblin"). The backends'
+  // person_name() follows the same rule.
+  function personName(name, email) {
+    if (name && String(name).trim()) return String(name).trim();
+    var local = String(email || "").trim().split("@")[0];
+    return local.split(/[._-]+/).filter(Boolean).map(function (p) {
+      return p.charAt(0).toUpperCase() + p.slice(1);
+    }).join(" ");
+  }
+
+  function firstName(name, email) {
+    return personName(name, email).split(" ")[0] || "";
+  }
+
+  // Whole days since an ISO time: "today", "1 day", "3 days".
+  function waited(iso, now) {
+    var t = Date.parse(iso || "");
+    if (isNaN(t)) return "";
+    var d = Math.max(0, Math.floor(((now == null ? Date.now() : now) - t) / 86400000));
+    return d === 0 ? "today" : d === 1 ? "1 day" : d + " days";
+  }
+
+  // When the latest answer or note in a report's history was written.
+  function lastReporterMessageAt(b) {
+    var rows = (Array.isArray(b.audit) ? b.audit : []).filter(function (a) {
+      return a.kind === "answer" || a.kind === "note";
+    });
+    return rows.length ? rows[rows.length - 1].changedAt : null;
+  }
+
+  // The queue floats a report the reporter has written to (an unread answer
+  // or note) to the top; every other row keeps the server's order.
+  function unreadFirst(bugs) {
+    return bugs.filter(function (b) { return !!b.unread; })
+      .concat(bugs.filter(function (b) { return !b.unread; }));
+  }
+
   // ─── The card ──────────────────────────────────────────────────────
 
-  function summaryHtml(b) {
+  function summaryHtml(b, now) {
     var tags = Array.isArray(b.tags) ? b.tags : String(b.tags || "").split(",");
     var self = tags.indexOf("agent-self-report") !== -1;
     // `kind` comes from the SERVER. It used to be re-derived from tags in
@@ -75,6 +120,12 @@
       + '<span class="bugt-chip">' + esc(b.addedBy || "web") + "</span>"
       + (b.screenshot ? '<span class="bugt-chip" title="has a screenshot">📷</span>' : "")
       + (self ? '<span class="bugt-chip">agent</span>' : "")
+      + (b.awaiting === "reporter"
+        ? '<span class="bugt-chip bugt-waiting">Waiting on '
+          + esc(firstName(b.actorName, b.actorEmail) || "the reporter")
+          + (waited(b.awaitingSince, now) ? " · " + esc(waited(b.awaitingSince, now)) : "") + "</span>"
+        : "")
+      + (UNREAD_LABEL[b.unread] ? '<span class="bugt-chip bugt-unread">' + esc(UNREAD_LABEL[b.unread]) + "</span>" : "")
       + "</summary>"
       + '<div class="bugt-body"><div class="bugt-note">loading…</div></div>'
       + "</details>";
@@ -89,6 +140,12 @@
     var audit = Array.isArray(b.audit) ? b.audit : [];
     var auditHtml = audit.length
       ? audit.map(function (a) {
+        if (AUDIT_KINDS.indexOf(a.kind) !== -1) {
+          // A question, answer or note: who said it, and what, in full.
+          return '<div class="bugt-audit bugt-msg bugt-msg-' + esc(a.kind) + '">' + esc(fmtDate(a.changedAt)) + " · "
+            + "<strong>" + esc(personName(a.changedByName, a.changedBy) || "someone") + " " + esc(SAID[a.kind]) + "</strong>"
+            + '<div class="bugt-msg-text">' + esc(a.note) + "</div></div>";
+        }
         return '<div class="bugt-audit">' + esc(fmtDate(a.changedAt)) + " · "
           + esc(a.fromStatus || "new") + " → " + esc(a.toStatus)
           + (a.changedBy ? " · " + esc(a.changedBy) : "")
@@ -120,6 +177,23 @@
         + esc(LABEL[to] || to) + "</button>";
     }).join(" ");
 
+    // Ask the reporter: where they can be emailed (`canNotify`) and the report
+    // is not closed. The form is inline, hidden until the button opens it.
+    var who = firstName(b.actorName, b.actorEmail) || "the reporter";
+    var canAsk = !!b.canNotify && CLOSED_STATUSES.indexOf(b.status) === -1;
+    if (canAsk) {
+      actions += (actions ? " " : "") + '<button type="button" class="bugt-btn" data-ask="open">Ask ' + esc(who) + "</button>";
+    }
+    var askForm = canAsk
+      ? '<form class="bugt-ask" hidden>'
+        + '<label class="bugt-field">Question for ' + esc(who) + " (emailed, with a link to answer)"
+        + '<textarea name="question" rows="3" maxlength="' + MESSAGE_MAX_CHARS + '" required></textarea></label>'
+        + '<div class="bugt-actions"><button type="submit" class="bugt-btn">Send question</button>'
+        + '<button type="button" class="bugt-btn" data-ask="cancel">Cancel</button></div>'
+        + '<div class="bugt-note bugt-ask-error" hidden></div>'
+        + "</form>"
+      : "";
+
     return '<div class="bugt-details">' + esc(b.details || "(no description was given)") + "</div>"
       + shot
       + kv("Report", b.id)
@@ -129,6 +203,7 @@
       + kv("Browser", b.metaUserAgent)
       + transcriptHtml
       + '<div class="bugt-actions">' + actions + "</div>"
+      + askForm
       + '<div class="bugt-section"><strong>History</strong>' + auditHtml + "</div>";
   }
 
@@ -200,7 +275,8 @@
           list.innerHTML = '<div class="bugt-note">Nothing here — no reports match.</div>';
           return;
         }
-        list.innerHTML = bugs.map(summaryHtml).join("");
+        var now = Date.now();
+        list.innerHTML = unreadFirst(bugs).map(function (b) { return summaryHtml(b, now); }).join("");
         Array.prototype.forEach.call(list.querySelectorAll(".bugt"), function (el) {
           el.addEventListener("toggle", function () {
             if (el.open && el.dataset.loaded !== "1") loadOne(el);
@@ -221,14 +297,71 @@
         if (b.error) throw new Error(b.error);
         body.innerHTML = detailHtml(b, { endpoint: endpoint });
         el.dataset.loaded = "1";
-        Array.prototype.forEach.call(body.querySelectorAll(".bugt-actions button"), function (btn) {
+        Array.prototype.forEach.call(body.querySelectorAll(".bugt-actions button[data-to]"), function (btn) {
           btn.addEventListener("click", function () { transition(id, btn.dataset.to, btn); });
         });
+        wireAsk(id, body);
+        // Opening the report is reading what the reporter wrote: mark it read,
+        // so the "Answered" / "New note" chip goes. A GET never clears it.
+        // `seen` is the latest answer or note shown here: a newer one arriving
+        // meanwhile keeps its chip (the server answers 409).
+        if (b.unread && b.canTriage !== false) {
+          Promise.resolve(fetchFn(endpoint + "/" + encodeURIComponent(id) + "/read", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ seen: lastReporterMessageAt(b) }),
+          }))
+            .catch(function () { /* the chip stays until a later open: harmless */ });
+        }
       } catch (e) {
         // Not cached: collapsing and reopening must retry, rather than
         // leaving a permanent "could not load" on a live report.
         body.innerHTML = '<div class="bugt-note">Could not load this report: ' + esc(e.message) + "</div>";
       }
+    }
+
+    function wireAsk(id, body) {
+      var form = body.querySelector(".bugt-ask");
+      var open = body.querySelector('[data-ask="open"]');
+      if (!form || !open) return;
+      var text = form.querySelector("textarea");
+      var err = form.querySelector(".bugt-ask-error");
+      open.addEventListener("click", function () { form.hidden = false; open.hidden = true; text.focus(); });
+      form.querySelector('[data-ask="cancel"]').addEventListener("click", function () {
+        form.hidden = true; open.hidden = false;
+      });
+      form.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        var send = form.querySelector('button[type="submit"]');
+        var question = String(text.value || "").trim();
+        if (!question) return;
+        send.disabled = true;
+        err.hidden = true;
+        try {
+          var out = await ask(id, question);
+          if (out.notified && !out.notified.ok) {
+            // The question is recorded either way; say plainly that the email did not go.
+            alert("The question is on the report, but the email failed: " + (out.notified.error || "unknown error"));
+          }
+          await load();
+          if (typeof opts.onChange === "function") opts.onChange();
+        } catch (e2) {
+          send.disabled = false;
+          err.textContent = "Could not ask: " + e2.message;
+          err.hidden = false;
+        }
+      });
+    }
+
+    async function ask(id, question) {
+      var res = await fetchFn(endpoint + "/" + encodeURIComponent(id) + "/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: question }),
+      });
+      var data = {};
+      try { data = await res.json(); } catch (e) { /* no body */ }
+      if (!res.ok) throw new Error((data && data.error) || "HTTP " + res.status);
+      return data;
     }
 
     async function transition(id, to, btn) {
@@ -268,7 +401,7 @@
     });
 
     load();
-    return { reload: load, state: state };
+    return { reload: load, state: state, ask: ask };
   }
 
   var api = {
@@ -277,7 +410,11 @@
     // its own chrome around the same lifecycle.
     STATUSES: STATUSES, OFFERED: OFFERED, KINDS: KINDS,
     REASON_REQUIRED_FOR: REASON_REQUIRED_FOR,
-    _internals: { summaryHtml: summaryHtml, detailHtml: detailHtml, esc: esc },
+    CLOSED_STATUSES: CLOSED_STATUSES, AUDIT_KINDS: AUDIT_KINDS, MESSAGE_MAX_CHARS: MESSAGE_MAX_CHARS,
+    _internals: {
+      summaryHtml: summaryHtml, detailHtml: detailHtml, esc: esc,
+      personName: personName, waited: waited, unreadFirst: unreadFirst, lastReporterMessageAt: lastReporterMessageAt,
+    },
   };
 
   if (typeof globalThis !== "undefined") globalThis.__bugReportTriage = api;

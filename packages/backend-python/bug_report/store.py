@@ -39,6 +39,11 @@ class NotFound(StoreError):
     """Bug or screenshot does not exist."""
 
 
+class Conflict(StoreError):
+    """``update_bug(expect=...)``: the record no longer holds what the caller expected,
+    so nothing was written (another writer got there first)."""
+
+
 # ---------------------------------------------------------------------------
 # Record + audit shapes
 # ---------------------------------------------------------------------------
@@ -70,6 +75,13 @@ class BugRecord:
     owner: str | None = None      # triage: an email
     parent_id: str | None = None  # triage: a report id (an epic holds its children)
     duplicate_of: str | None = None  # triage: a report id
+    # Contract v4 (backends 3.4.0): asking the reporter. A record written before
+    # has none of these and loads with them null.
+    awaiting: str | None = None        # "reporter" from an ask until the answer or a close
+    awaiting_since: str | None = None  # when the open question was asked
+    unread: str | None = None          # "answer" | "note": the reporter's latest message, until a triager reads it
+    reminded_at: str | None = None     # the one reminder for the open question; not on the wire
+    unread_at: str | None = None       # the unread message's time (its audit row's); not on the wire
 
     @classmethod
     def from_dict(cls, data: dict) -> "BugRecord":
@@ -101,6 +113,9 @@ class BugRecord:
             "owner": self.owner,
             "parentId": self.parent_id,
             "duplicateOf": self.duplicate_of,
+            "awaiting": self.awaiting,
+            "awaitingSince": self.awaiting_since,
+            "unread": self.unread,
         }
 
     def to_full(self) -> dict:
@@ -123,6 +138,7 @@ class AuditEntry:
     changed_by: str = ""
     note: str = ""
     changed_by_name: str = ""  # display name of changed_by; added in 2.2.0
+    kind: str | None = None    # "question" | "answer" | "note" (contract v4); None on every other row
 
     def to_dict(self) -> dict:
         return {
@@ -132,6 +148,7 @@ class AuditEntry:
             "fromStatus": self.from_status,
             "toStatus": self.to_status,
             "note": self.note,
+            "kind": self.kind,
         }
 
 
@@ -164,6 +181,8 @@ def normal_voter(voter: str) -> str:
 
 # Fields `update_fields` may set: the record's snake_case attributes.
 TRIAGE_ATTRS = tuple(contract.TRIAGE_WIRE_TO_ATTR.values())
+# Fields the ask / answer / note / read routes and the reminder set (v4). Not PATCHable.
+CONVERSATION_ATTRS = ("awaiting", "awaiting_since", "unread", "reminded_at", "unread_at")
 
 
 # ---------------------------------------------------------------------------
@@ -186,10 +205,13 @@ class Store(Protocol):
         parent_id, duplicate_of); a None value clears one."""
         ...
     def update_bug(self, bug_id: str, *, status: str | None = None,
-                   changes: dict | None = None) -> BugRecord:
+                   changes: dict | None = None, expect: dict | None = None) -> BugRecord:
         """Set the status and/or triage attributes ATOMICALLY: read, change and
         write as one step, so two concurrent PATCHes of different fields both
-        land (no lost update). What the PATCH route calls."""
+        land (no lost update). What the PATCH route calls. ``changes`` may also
+        hold ``CONVERSATION_ATTRS`` (3.4.0). With ``expect`` ({attr: value}),
+        the write happens only if the record holds those values at that moment;
+        otherwise ``Conflict`` and nothing changes (the reminder's claim)."""
         ...
     def add_vote(self, bug_id: str, voter: str, at: str | None = None) -> bool:
         """Record ``voter``'s vote (at ``at``, default now); False when they had already voted."""
@@ -207,9 +229,14 @@ class Store(Protocol):
     def get_screenshot(self, bug_id: str) -> bytes: ...
 
 
-def apply_changes(rec: BugRecord, changes: dict, status: str | None = None) -> None:
+def apply_changes(rec: BugRecord, changes: dict, status: str | None = None,
+                  expect: dict | None = None) -> None:
+    """Change ``rec`` in place. Every store calls this inside its own atomic step."""
+    for k, v in (expect or {}).items():
+        if getattr(rec, k) != v:
+            raise Conflict(f"{rec.id}: {k} is no longer {v!r}")
     for k, v in changes.items():
-        if k not in TRIAGE_ATTRS:
+        if k not in TRIAGE_ATTRS and k not in CONVERSATION_ATTRS:
             raise StoreError(f"not a triage field: {k}")
         setattr(rec, k, v)
     if status is not None:
@@ -257,9 +284,9 @@ class InMemoryStore:
         apply_changes(b, changes)
         return b
 
-    def update_bug(self, bug_id, *, status=None, changes=None):
+    def update_bug(self, bug_id, *, status=None, changes=None, expect=None):
         b = self.get_bug(bug_id)
-        apply_changes(b, changes or {}, status)
+        apply_changes(b, changes or {}, status, expect)
         return b
 
     def add_vote(self, bug_id, voter, at=None):
@@ -448,10 +475,10 @@ class FilesystemStore:
     def update_fields(self, bug_id, changes):
         return self.update_bug(bug_id, changes=changes)
 
-    def update_bug(self, bug_id, *, status=None, changes=None):
+    def update_bug(self, bug_id, *, status=None, changes=None, expect=None):
         with self._lock(bug_id):
             rec = self.get_bug(bug_id)
-            apply_changes(rec, changes or {}, status)
+            apply_changes(rec, changes or {}, status, expect)
             self.put_bug(rec, None)
             return rec
 
@@ -531,6 +558,7 @@ class FilesystemStore:
                 changed_by=d.get("changedBy") or d.get("changed_by", ""),
                 note=d.get("note", ""),
                 changed_by_name=d.get("changedByName") or d.get("changed_by_name", ""),
+                kind=d.get("kind"),
             ))
         return out
 

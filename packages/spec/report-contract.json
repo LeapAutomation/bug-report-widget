@@ -30,9 +30,16 @@
     "`votes`; `appProducts` (app -> product); PATCH takes the triage fields",
     "with or without a status change; POST/DELETE /<id>/vote; list filters",
     "`app`, `kind`, `area`, `priority`. A v2 record (none of the new fields)",
-    "reads back with them null, and `votes` 0."
+    "reads back with them null, and `votes` 0.",
+    "",
+    "v4, 2026-11-28 — ADDS, removes nothing: ask the reporter a question and",
+    "keep the report open (Ken's decisions, 2026-11-28). New report fields",
+    "`awaiting`, `awaitingSince`, `unread`; audit rows gain `kind`; routes",
+    "POST /<id>/ask, /<id>/answer, /<id>/note, /<id>/read. Statuses and",
+    "transitions are unchanged. A v3 record (none of the new fields) reads",
+    "back with them null, and a v3 audit row with `kind` null."
   ],
-  "version": 3,
+  "version": 4,
 
   "_statuses": [
     "The lifecycle every store shares. LeapHQ ran open|triaged|resolved until",
@@ -156,8 +163,40 @@
     "owner",
     "parentId",
     "duplicateOf",
-    "votes"
+    "votes",
+    "awaiting",
+    "awaitingSince",
+    "unread"
   ],
+
+  "_v4": [
+    "Added in v4: a triager asks the reporter a question; the report keeps its",
+    "status. Waiting on the reporter is a FIELD, not a fifth status: an open",
+    "report can be waiting and so can a triaged one, and a status would lose",
+    "which of the two it was (and change every server's transition map).",
+    "",
+    "`awaiting` is null, or \"reporter\" from an ask until the reporter answers",
+    "or the report is closed. `awaitingSince` is when the open question was",
+    "asked (null when nothing is awaited). `unread` is null, or the kind of the",
+    "reporter's latest message (`answer` or `note`) no triager has marked read",
+    "yet: the queue floats such a report up. It is cleared by POST /<id>/read,",
+    "never by reading the detail (a GET changes nothing).",
+    "",
+    "Each question, answer and note is an audit row whose `kind` says which and",
+    "whose `note` is the text (from = to = the status at the time). Every other",
+    "row has `kind` null. Only an admin asks; only the report's own reporter",
+    "answers or adds a note, and anyone else gets the 404 a missing report",
+    "gets. Asking, answering and noting are refused on a closed report.",
+    "",
+    "The reporter is emailed the question with a link that opens the widget's",
+    "reply box (`?report=<id>&reply=1`), and reminded ONCE after",
+    "`reminderAfterDays` if still unanswered. Notes and answers email nobody:",
+    "triagers see them in the queue only."
+  ],
+  "awaitingValues": ["reporter"],
+  "auditKinds": ["question", "answer", "note"],
+  "unreadValues": ["answer", "note"],
+  "reminderAfterDays": 7,
 
   "_v3": [
     "Added in v3. `app` is stamped by the proxy from the CALLER'S IDENTITY (the",
@@ -225,13 +264,14 @@
   "outOfScope": ["context", "attachments"],
 
   "_auditFields": ["One row per transition. The actor is the authenticated caller, never the body."],
-  "auditFields": ["changedAt", "changedBy", "fromStatus", "toStatus", "note"],
+  "auditFields": ["changedAt", "changedBy", "fromStatus", "toStatus", "note", "kind"],
 
   "_limits": ["Server-enforced, not client. Shared by every store."],
   "limits": {
     "detailsMaxBytes": 10240,
     "screenshotMaxBytes": 5242880,
-    "titleMaxChars": 200
+    "titleMaxChars": 200,
+    "messageMaxChars": 2000
   },
 
   "_example": [
@@ -257,6 +297,9 @@
     "parentId": null,
     "duplicateOf": null,
     "votes": 2,
+    "awaiting": null,
+    "awaitingSince": null,
+    "unread": "answer",
     "myVote": true,
     "details": "Tapping 7.5 twice leaves the picker open and the value unset.",
     "metaUrl": "https://hq.helloleap.ai/index.html?tab=entry",
@@ -271,14 +314,32 @@
         "changedBy": "agent:ken.moynihan@helloleap.ai",
         "fromStatus": "",
         "toStatus": "open",
-        "note": "filed"
+        "note": "filed",
+        "kind": null
       },
       {
         "changedAt": "2026-09-15T09:10:00.000Z",
         "changedBy": "ken.moynihan@helloleap.ai",
         "fromStatus": "open",
         "toStatus": "triaged",
-        "note": ""
+        "note": "",
+        "kind": null
+      },
+      {
+        "changedAt": "2026-09-15T09:12:00.000Z",
+        "changedBy": "ken.moynihan@helloleap.ai",
+        "fromStatus": "triaged",
+        "toStatus": "triaged",
+        "note": "Which hour picker: the entry form or the week view?",
+        "kind": "question"
+      },
+      {
+        "changedAt": "2026-09-16T07:30:00.000Z",
+        "changedBy": "ken.moynihan@helloleap.ai",
+        "fromStatus": "triaged",
+        "toStatus": "triaged",
+        "note": "The entry form, on the phone.",
+        "kind": "answer"
       }
     ]
   }

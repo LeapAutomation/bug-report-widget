@@ -42,6 +42,25 @@ def screenshot_content_type(data: bytes) -> str:
         return "image/webp"
     return "image/png"
 
+_last_now_ns = 0
+
+
+def now_iso() -> str:
+    """ISO-8601 UTC with microsecond precision, monotonically increasing
+    within the process. Microseconds matter for sort stability when many
+    reports land in the same second (test loops, agent bursts); the
+    monotonic guard ensures even faster-than-clock-resolution bursts get
+    distinct timestamps."""
+    global _last_now_ns
+    ns = time.time_ns()
+    if ns <= _last_now_ns:
+        ns = _last_now_ns + 1000  # bump by 1µs
+    _last_now_ns = ns
+    s, us = divmod(ns, 1_000_000_000)
+    us //= 1000
+    return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(s))}.{us:06d}Z"
+
+
 _BUG_ID_RE = re.compile(r"^bug-\d{8}-\d{6}-(?:[a-f0-9]{6}|[a-f0-9]{12})$")
 
 

@@ -160,3 +160,54 @@ def test_the_id_pattern_is_the_same_in_the_spec_the_python_model_and_the_node_mo
     spec = re.search(r"pattern: '(\^bug-[^']+)'", SPEC.read_text()).group(1)
     node = re.search(r"BUG_ID_RE = /(.+)/;", (SPEC.parents[1] / "backend-node/src/models.js").read_text()).group(1)
     assert models._BUG_ID_RE.pattern == spec == node
+
+
+# ---- contract v4 (3.4.0): ask, answer, note, read -------------------------------
+
+def test_the_conversation_responses_are_in_the_spec_and_carry_the_contract_fields(tmp_path):
+    import json
+    contract_json = json.loads((SPEC.parent / "report-contract.json").read_text())
+    c = _client(tmp_path)   # the caller is the reporter AND an admin here, so one client can do all four
+    bid = c.post("/api/bugs", json={"details": "d", "metaUrl": "https://x/"}).get_json()["id"]
+    asked = c.post(f"/api/bugs/{bid}/ask", json={"question": "which?"}).get_json()
+    answered = c.post(f"/api/bugs/{bid}/answer", json={"answer": "that"}).get_json()
+    noted = c.post(f"/api/bugs/{bid}/note", json={"note": "and"}).get_json()
+    read = c.post(f"/api/bugs/{bid}/read").get_json()
+    summary = next(b for b in c.get("/api/bugs?days=1").get_json()["bugs"] if b["id"] == bid)
+    bug_spec = _schema_properties("BugSummary") | _schema_properties("Bug")
+    audit_spec = _schema_properties("AuditEntry")
+    for resp in (asked, answered, noted, read):
+        assert set(resp) - bug_spec == set()
+        for row in resp["audit"]:
+            assert set(row) - audit_spec == set()
+    assert asked["notified"]["ok"] is True
+    # the server sends every field the contract lists, on a list row and on every audit row
+    assert set(contract_json["summaryFields"]) - set(summary) == set()
+    for row in read["audit"]:
+        assert set(contract_json["auditFields"]) - set(row) == set()
+    assert [r["kind"] for r in read["audit"] if r["kind"]] == contract_json["auditKinds"]
+
+
+def test_the_conversation_routes_and_bodies_are_in_the_spec_and_both_types():
+    text = SPEC.read_text()
+    for route, op, key in (("ask", "askReporter", "question"), ("answer", "answerQuestion", "answer"),
+                           ("note", "addNote", "note"), ("read", "markRead", None)):
+        assert f"  /bugs/{{id}}/{route}:" in text and f"operationId: {op}" in text
+        if key:
+            block = text[text.index(f"operationId: {op}"):]
+            block = block[:block.index("responses:")]
+            assert f"required: [{key}]" in block and "maxLength: 2000" in block
+    ts = (SPEC.parent / "types.ts").read_text()
+    py = (SPEC.parent / "types.py").read_text()
+    for name, key in (("BugAsk", "question"), ("BugAnswer", "answer"), ("BugNote", "note")):
+        assert re.search(rf"export interface {name} {{\n  {key}: string;", ts), name
+        assert re.search(rf"class {name}\(TypedDict\):\n    {key}: str", py), name
+    for t in (ts, py):
+        assert "kind" in t[t.index("AuditEntry"):]
+
+
+def test_the_package_version_is_one_number():
+    """`__version__` said 3.2.0 through the whole of 3.3.0: one source, checked."""
+    import bug_report
+    toml = (pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+    assert re.search(r'^version = "([^"]+)"', toml, re.M).group(1) == bug_report.__version__

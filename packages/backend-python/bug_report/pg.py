@@ -83,7 +83,8 @@ def _instant(s: str):
 def _audit_entry(d: dict) -> AuditEntry:
     return AuditEntry(changed_at=d.get("changedAt", ""), to_status=d.get("toStatus", ""),
                       from_status=d.get("fromStatus"), changed_by=d.get("changedBy", ""),
-                      changed_by_name=d.get("changedByName", ""), note=d.get("note", ""))
+                      changed_by_name=d.get("changedByName", ""), note=d.get("note", ""),
+                      kind=d.get("kind"))
 
 
 class PostgresStore:
@@ -165,7 +166,7 @@ class PostgresStore:
         return self.update_bug(bug_id, changes=changes)
 
     def update_bug(self, bug_id: str, *, status: str | None = None,
-                   changes: dict | None = None) -> BugRecord:
+                   changes: dict | None = None, expect: dict | None = None) -> BugRecord:
         """One transaction: lock the row (``SELECT ... FOR UPDATE``), change the
         record, write it back with one UPDATE. Two PATCHes of different fields
         of one report queue behind each other instead of the second putting
@@ -176,7 +177,7 @@ class PostgresStore:
             if row is None:
                 raise NotFound(bug_id)
             rec = BugRecord.from_dict(row[0])
-            apply_changes(rec, changes or {}, status)
+            apply_changes(rec, changes or {}, status, expect)   # Conflict rolls the transaction back
             cur.execute(
                 "UPDATE reports SET app=%s, kind=%s, status=%s, added_at=%s, area=%s, priority=%s, "
                 "owner=%s, parent_id=%s, duplicate_of=%s, record=%s WHERE id=%s",

@@ -127,6 +127,19 @@ own tests select it, so it is not derived from `idPrefix`.
 | `window.BugReportWidget.visibleArea(window, document)` | pure fn | What is on screen, in page coordinates, or `null`. |
 | `window.BugReportWidget.describeCaptureFailure(result)` | pure fn | The one-line, human-readable reason. |
 | `window.BugReportWidget.openViewer(src, {annotate, onDone})` | fn | The zoom/markup viewer, standalone. `annotate: false` is view-only. |
+| `BugReportWidget.init().openReport(id)` | fn | 1.7.0. Opens the signed-in reporter's own report: the question and an answer box when one is waiting, else a box to add a note while it is open. |
+
+## Answering a question about your report (1.7.0)
+
+When a triager asks the reporter a question (`bug-report-py` 3.4.0), the email links to the page the report was filed
+from with `?report=<id>&reply=1`. On that page the widget opens the report by itself: the question, and a reply box
+that posts `POST <endpoint>/<id>/answer`. With no question waiting, the same panel takes a note
+(`POST <endpoint>/<id>/note`) on an open report, and a closed report only shows its thread. Both parameters are
+needed (`report=` alone may be an app's own deep link), and closing the panel takes them out of the address so a reload
+does not reopen it. The server decides who may: anyone but the reporter gets a 404, and the panel says to sign in as
+the person who filed it. Everything shown is set as text, never markup.
+
+An app's pages must load this version for the link to work; an older widget ignores the parameters.
 
 ## Zoom and mark up
 

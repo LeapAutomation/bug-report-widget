@@ -60,3 +60,16 @@
 .bugt-turn { margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
 .bugt-who { display: inline-block; min-width: 76px; font-weight: 600; color: var(--bugt-muted, #6b7280); }
 .bugt-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Contract v4: the conversation with the reporter. */
+.bugt-waiting { background: var(--bugt-warn-soft, #fcf1de); color: var(--bugt-warn-text, #8a5a12); }
+.bugt-unread  { background: var(--bugt-accent, #4652a3);    color: var(--bugt-on-accent, #fff); }
+.bugt-msg { color: var(--bugt-ink, #1f2328); margin-top: 6px; }
+.bugt-msg-text { white-space: pre-wrap; word-break: break-word; margin: 2px 0 0 12px;
+                 padding-left: 8px; border-left: 2px solid var(--bugt-line, #d8dce2); }
+.bugt-ask { margin-top: 10px; }
+.bugt-ask[hidden] { display: none; }
+.bugt-ask .bugt-field { text-transform: none; letter-spacing: 0; font-size: 12px; }
+.bugt-ask textarea { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 6px; width: 100%;
+                     box-sizing: border-box; border: 1px solid var(--bugt-line, #d8dce2);
+                     background: var(--bugt-panel, #fff); color: var(--bugt-ink, #1f2328); }

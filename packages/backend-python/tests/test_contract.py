@@ -94,7 +94,6 @@ def test_with_kind_is_idempotent():
 # ---- v3 (2026-11-14) -------------------------------------------------------
 
 def test_the_v3_mirror_matches_the_spec():
-    assert SPEC["version"] == 3
     assert list(contract.PRODUCTS) == SPEC["products"]
     assert dict(contract.APP_PRODUCTS) == SPEC["appProducts"]
     assert list(contract.PRIORITIES) == SPEC["priorities"]
@@ -131,3 +130,27 @@ def test_a_stored_kind_beats_the_tags_and_an_undeclared_kind_does_not():
 def test_caller_fields_describe_the_caller_and_are_in_neither_field_list():
     assert SPEC["callerFields"] == ["myVote", "canTriage"]
     assert not set(SPEC["callerFields"]) & (set(SPEC["summaryFields"]) | set(SPEC["detailFields"]))
+
+
+# ---- v4 (2026-11-28): ask the reporter --------------------------------------
+
+def test_the_v4_mirror_matches_the_spec():
+    assert SPEC["version"] == 4
+    assert list(contract.AWAITING_VALUES) == SPEC["awaitingValues"]
+    assert list(contract.AUDIT_KINDS) == SPEC["auditKinds"]
+    assert list(contract.UNREAD_VALUES) == SPEC["unreadValues"]
+    assert contract.REMINDER_AFTER_DAYS == SPEC["reminderAfterDays"] == 7
+    assert contract.MESSAGE_MAX_CHARS == SPEC["limits"]["messageMaxChars"]
+
+
+def test_v4_only_adds_to_v3():
+    # the lifecycle is untouched: waiting on the reporter is a field, not a status
+    assert SPEC["statuses"] == ["open", "triaged", "resolved", "declined"]
+    assert SPEC["transitions"] == {"open": ["triaged", "declined"], "triaged": ["resolved", "declined", "open"],
+                                   "resolved": ["open"], "declined": ["open"]}
+    for k in ("app", "product", "area", "priority", "owner", "parentId", "duplicateOf", "votes"):
+        assert k in SPEC["summaryFields"]
+    assert SPEC["auditFields"][:5] == ["changedAt", "changedBy", "fromStatus", "toStatus", "note"]
+    for k in ("awaiting", "awaitingSince", "unread"):
+        assert k in SPEC["summaryFields"] and k in SPEC["example"]
+    assert all("kind" in row for row in SPEC["example"]["audit"])
