@@ -34,6 +34,14 @@ person who filed a report only by closing it. Contract v4 adds and removes nothi
 - `bug_report.__version__` said 3.2.0 through 3.3.0; it is 3.4.0 now and a test keeps it equal to `pyproject.toml`.
 - Node backend: not ported (no mailer, no live consumer).
 
+**Rollout rules (Ken, 2026-11-28):**
+1. Never roll `leap-reports` back below 3.4.0 once Ask has been used. An older writer drops `awaiting`, `unread` and the
+   reminder claim from any report it saves; the question and answer audit rows survive. To become a check that fails
+   in `leap-reports`' deploy guard, not only a note.
+2. `leap-reports` runs `send_reminders` in a daily job that logs its result, with an alert if the job has not run for 2 days.
+3. Ask goes into the LeapIQ_UI BugQueue only after all six apps run widget 1.7.0: on an older widget the reply link opens
+   the page with no reply box.
+
 ## widget v1.6.9 - 2026-11-23
 
 From the seal viewer: its 🐞 button vanished until a reload after an open info dialog went with the
