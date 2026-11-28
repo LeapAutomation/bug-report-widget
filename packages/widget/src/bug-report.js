@@ -16,6 +16,11 @@
  *     // idempotentSubmit, onClientEvent, html2canvasUrl, reachOverDialogs
  *   };
  *
+ * 1.7.0: a page opened with `?report=<id>&reply=1` (the link in a "question
+ * about your report" email) opens the reporter's own report with the question
+ * and a reply box; `BugReportWidget.init().openReport(id)` does the same from an
+ * app's own list, where the reporter can add a note to an open report.
+ *
  * UMD: also exports `BugReportWidget` on `window` for tests + programmatic
  * use. In Node (no DOM), exports `createController` etc. for unit testing
  * the pure pieces.
@@ -1317,6 +1322,169 @@
     return null;
   }
 
+  // ─── The reporter's own report: answer a question, add a note (1.7.0) ─
+
+  // The spec's id pattern (openapi.yaml BugId); a drift test keeps them one.
+  var BUG_ID_RE = /^bug-\d{8}-\d{6}-(?:[a-f0-9]{6}|[a-f0-9]{12})$/;
+  var MESSAGE_MAX_CHARS = 2000;   // report-contract.json limits.messageMaxChars
+  var CLOSED_STATUSES = ["resolved", "declined"];
+
+  // `?report=<id>&reply=1` -> the id, else null. Both are needed: `report=` alone
+  // may be an app's own deep link to a row in its queue.
+  function replyParams(search) {
+    var id = null, reply = false;
+    String(search || "").replace(/^\?/, "").split("&").forEach(function (kv) {
+      var i = kv.indexOf("="), k = i < 0 ? kv : kv.slice(0, i), v = i < 0 ? "" : kv.slice(i + 1);
+      try { v = decodeURIComponent(v.replace(/\+/g, " ")); } catch (e) { v = ""; }
+      if (k === "report") id = v;
+      if (k === "reply" && v === "1") reply = true;
+    });
+    return reply && BUG_ID_RE.test(id || "") ? id : null;
+  }
+
+  // The page's address without report= and reply=, so a reload does not reopen it.
+  function withoutReplyParams(href) {
+    var m = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(String(href || ""));
+    if (!m || !m[2]) return href;
+    var kept = m[2].slice(1).split("&").filter(function (kv) {
+      var k = kv.split("=")[0];
+      return kv && k !== "report" && k !== "reply";
+    });
+    return m[1] + (kept.length ? "?" + kept.join("&") : "") + (m[3] || "");
+  }
+
+  // What the panel says and offers, from the report as the server sent it.
+  // Pure, so the wording is tested without a DOM.
+  function replyView(bug) {
+    var thread = (bug.audit || []).filter(function (a) {
+      return a.kind === "question" || a.kind === "answer" || a.kind === "note";
+    }).map(function (a) {
+      var mine = a.kind !== "question";
+      var who = mine ? "You" : (String(a.changedByName || "").trim() || String(a.changedBy || "").split("@")[0] || "Someone");
+      return { kind: a.kind, at: String(a.changedAt || "").slice(0, 10),
+               who: who + " " + ({ question: "asked", answer: "answered", note: "added a note" })[a.kind],
+               text: a.note || "" };
+    });
+    var closed = CLOSED_STATUSES.indexOf(bug.status) !== -1;
+    var mode = closed ? "closed" : bug.awaiting === "reporter" ? "answer" : "note";
+    return {
+      thread: thread, mode: mode,
+      heading: mode === "answer" ? "A question about your report" : "Your report",
+      label: mode === "answer" ? "Your answer" : mode === "note" ? "Add a note to your report" : "",
+      send: mode === "answer" ? "Send answer" : "Add note",
+      closedText: closed ? "This report is " + bug.status + ", so it takes no more notes." : "",
+      thanks: mode === "answer" ? "Thank you, your answer is with the report." : "Your note is added to the report.",
+    };
+  }
+
+  function buildReplyPanel(doc, cfg, id, callbacks) {
+    var t = cfg.theme;
+    var overlay = doc.createElement("div");
+    overlay.id = id;
+    overlay.setAttribute("data-bug-report-exclude", "true");
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "Your report");
+    overlay.style.cssText = styleStr({
+      position: "fixed", inset: "0", "z-index": "100000", background: "rgba(0,0,0,0.5)",
+      display: "flex", "align-items": "center", "justify-content": "center", padding: "16px",
+      "font-family": t.font,
+    });
+    var box = doc.createElement("div");
+    box.style.cssText = styleStr({
+      background: t.modalBg, color: t.modalInk, "border-radius": t.radius, padding: "16px",
+      "max-width": "560px", width: "100%", "max-height": "92vh", overflow: "auto",
+      "overscroll-behavior": "contain", "box-shadow": "0 8px 24px rgba(0,0,0,0.2)", "box-sizing": "border-box",
+    });
+    overlay.appendChild(box);
+    function add(tag, suffix, css, text) {
+      var n = doc.createElement(tag);
+      n.id = id + suffix;
+      if (css) n.style.cssText = css;
+      if (text != null) n.textContent = text;
+      box.appendChild(n);
+      return n;
+    }
+    var heading = add("h2", "-heading", "font-size:18px;font-weight:600;margin:0 0 4px 0", "Your report");
+    var title = add("p", "-title", "font-size:13px;color:" + t.mutedInk + ";margin:0 0 12px 0", "Loading your report…");
+    var thread = add("div", "-thread", "font-size:14px;line-height:1.5");
+    var label = add("label", "-label", "display:none;font-size:13px;font-weight:600;margin:12px 0 6px 0", "");
+    var text = add("textarea", "-text", styleStr({
+      display: "none", width: "100%", "min-height": "90px", padding: "10px 12px",
+      border: "0.5px solid rgba(0,0,0,0.18)", "border-radius": "10px", "font-family": "inherit",
+      "font-size": "16px", "box-sizing": "border-box", resize: "vertical", background: t.modalBg, color: t.modalInk,
+    }));
+    text.setAttribute("maxlength", String(MESSAGE_MAX_CHARS));
+    label.setAttribute("for", text.id);
+    var error = add("div", "-error", "color:" + t.errorInk + ";font-size:13px;margin-top:8px;display:none");
+    var actions = add("div", "-actions", "display:flex;gap:8px;justify-content:flex-end;margin-top:14px");
+    var close = doc.createElement("button");
+    close.id = id + "-close"; close.type = "button"; close.textContent = "Close";
+    close.style.cssText = "padding:8px 14px;border:0;background:transparent;color:" + t.accent + ";border-radius:10px;cursor:pointer;font:inherit";
+    actions.appendChild(close);
+    var send = doc.createElement("button");
+    send.id = id + "-send"; send.type = "button"; send.textContent = "Send";
+    send.style.cssText = "display:none;padding:10px 18px;border:0;background:" + t.accent + ";color:#fff;border-radius:10px;cursor:pointer;font:inherit;font-weight:600";
+    actions.appendChild(send);
+
+    overlay.addEventListener("click", function (e) { if (e.target === overlay) callbacks.onClose(); });
+    close.addEventListener("click", function () { callbacks.onClose(); });
+    var busy = false;
+    send.addEventListener("click", function () {
+      if (busy) return;
+      var value = String(text.value || "").trim();
+      if (!value) { showError("Please write something first."); return; }
+      busy = true; send.disabled = true; send.style.opacity = "0.6";
+      showError(null);
+      callbacks.onSend(value, function (msg) { busy = false; send.disabled = false; send.style.opacity = ""; showError(msg); });
+    });
+    function showError(msg) {
+      error.textContent = msg || "";
+      error.style.display = msg ? "block" : "none";
+    }
+
+    return {
+      overlay: overlay,
+      showError: showError,
+      // Fill the panel from the report (null: it could not be opened).
+      show: function (bug, failure) {
+        if (!bug) {
+          heading.textContent = "Your report";
+          title.textContent = failure;
+          return;
+        }
+        var v = replyView(bug);
+        heading.textContent = v.heading;
+        title.textContent = "“" + (bug.title || "Untitled report") + "”";
+        v.thread.forEach(function (m) {
+          var row = doc.createElement("div");
+          row.setAttribute("data-kind", m.kind);
+          row.style.cssText = "margin:8px 0";
+          var who = doc.createElement("div");
+          who.style.cssText = "font-size:12px;color:" + t.mutedInk;
+          who.textContent = m.at + " · " + m.who;
+          var said = doc.createElement("div");
+          said.style.cssText = "white-space:pre-wrap;word-break:break-word;padding-left:10px;border-left:3px solid " + t.accent;
+          said.textContent = m.text;
+          row.appendChild(who); row.appendChild(said);
+          thread.appendChild(row);
+        });
+        if (v.mode === "closed") {
+          var shut = doc.createElement("p");
+          shut.id = id + "-closed";
+          shut.style.cssText = "font-size:13px;color:" + t.mutedInk;
+          shut.textContent = v.closedText;
+          thread.appendChild(shut);
+          return;
+        }
+        label.textContent = v.label; label.style.display = "block";
+        text.style.display = "block";
+        send.textContent = v.send; send.style.display = "inline-block";
+        try { text.focus(); } catch (e) { /* optional */ }
+      },
+    };
+  }
+
   // ─── Controller (one per page) ─────────────────────────────────────
 
   function createController(opts) {
@@ -1345,6 +1513,7 @@
     var modalId = cfg.idPrefix + "-modal";
     var btnId = cfg.idPrefix + "-button";
     var toastId = cfg.idPrefix + "-toast";
+    var replyId = cfg.idPrefix + "-reply";
 
     function setTimer(fn, ms) {
       var t = (win && win.setTimeout) ? win.setTimeout(fn, ms) : setTimeout(fn, ms);
@@ -1701,7 +1870,7 @@
       if (!doc || !doc.body) return;
       var host = topModalDialog(doc) || doc.body;
       var movedModal = false;
-      [btnId, modalId, VIEWER_ID, toastId].forEach(function (id) {
+      [btnId, modalId, VIEWER_ID, toastId, replyId].forEach(function (id) {
         var n = doc.getElementById(id);
         if (n && n.parentNode !== host) {
           host.appendChild(n);
@@ -1739,7 +1908,7 @@
         (records || []).forEach(function (rec) {
           (rec.removedNodes ? Array.prototype.slice.call(rec.removedNodes) : []).forEach(function (n) {
             if (!n || n.nodeType !== 1 || !n.querySelector) return;
-            [btnId, modalId, VIEWER_ID, toastId].forEach(function (id) {
+            [btnId, modalId, VIEWER_ID, toastId, replyId].forEach(function (id) {
               if (doc.getElementById(id)) return;   // still attached: nothing to rescue, skip the subtree walk
               var inside = null;
               try { inside = n.querySelector('[id="' + id + '"]'); } catch (e) {}
@@ -1770,15 +1939,86 @@
       return btn;
     }
 
+    // The reporter's own report: the question and a reply box when one is
+    // waiting, else a box for a note while it is open (1.7.0). The server
+    // decides who may: anyone but the reporter gets a 404.
+    var replySeq = 0;
+    function closeReport() {
+      replySeq++;
+      removeById(deps.document, replyId);
+      // The link's report=/reply= have done their job; a reload must not reopen the panel.
+      try {
+        var loc = win && win.location, hist = win && win.history;
+        var clean = loc && withoutReplyParams(loc.href);
+        if (hist && hist.replaceState && clean && clean !== loc.href) hist.replaceState(hist.state, "", clean);
+      } catch (e) { /* optional */ }
+    }
+
+    function readJson(resp) {
+      try { return Promise.resolve(resp.json()).catch(function () { return {}; }); }
+      catch (e) { return Promise.resolve({}); }
+    }
+
+    function openReport(id) {
+      if (!BUG_ID_RE.test(id || "") || !deps.document || !deps.document.body) return null;
+      removeById(deps.document, replyId);
+      var mySeq = ++replySeq;
+      var url = cfg.endpoint + "/" + encodeURIComponent(id);
+      var view = null;
+      var panel = buildReplyPanel(deps.document, cfg, replyId, {
+        onClose: closeReport,
+        onSend: function (value, failed) {
+          var route = view.mode === "answer" ? "answer" : "note";
+          var body = {}; body[route] = value;
+          Promise.resolve(deps.fetch(url + "/" + route, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+          })).then(function (resp) {
+            if (resp && resp.ok) {
+              if (mySeq === replySeq) closeReport();
+              showToast(view.thanks);
+              emit("report-" + route, { id: id });
+              return;
+            }
+            return readJson(resp).then(function (data) {
+              failed(String((data && data.error) || "Could not send (HTTP " + (resp && resp.status) + ")"));
+            });
+          }, function (err) { failed("Network error: " + ((err && err.message) || err)); });
+        },
+      });
+      deps.document.body.appendChild(panel.overlay);
+      followDialogs();
+      Promise.resolve(deps.fetch(url, { method: "GET", headers: { Accept: "application/json" } })).then(function (resp) {
+        if (mySeq !== replySeq) return;
+        if (!resp || !resp.ok) {
+          panel.show(null, resp && resp.status === 404
+            ? "This report could not be opened. Sign in as the person who filed it, then open the link again."
+            : "Could not load the report (HTTP " + (resp && resp.status) + ").");
+          return;
+        }
+        return readJson(resp).then(function (bug) {
+          if (mySeq !== replySeq) return;
+          view = replyView(bug);
+          panel.show(bug);
+        });
+      }, function (err) {
+        if (mySeq === replySeq) panel.show(null, "Network error: " + ((err && err.message) || err));
+      });
+      return panel;
+    }
+
     function inject() {
       ensureButton();
       keepReachable();
+      var wanted = replyParams(win && win.location && win.location.search);
+      if (wanted && !deps.document.getElementById(replyId)) openReport(wanted);
     }
 
     return {
       inject: inject,
       openModal: openModal,
       closeModal: closeModal,
+      openReport: openReport,
+      closeReport: closeReport,
       applyMarkup: applyMarkup,
       _config: cfg,
       _state: function () {
@@ -1821,6 +2061,10 @@
     visibleArea: visibleArea,
     describeCaptureFailure: describeCaptureFailure,
     describePartialCapture: describePartialCapture,
+    replyParams: replyParams,
+    withoutReplyParams: withoutReplyParams,
+    replyView: replyView,
+    BUG_ID_RE: BUG_ID_RE,
     openViewer: function (src, opts) {
       return openViewer({ document: document, window: window }, src, opts);
     },

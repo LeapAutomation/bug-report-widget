@@ -2,6 +2,38 @@
 
 All notable changes to this monorepo.
 
+## backends v3.4.0, widget v1.7.0, triage-ui v1.2.0 - 2026-11-28 (`bug-report-py` 3.4.0, contract v4)
+
+Ask the reporter a question and keep the report open (Ken's decisions, 2026-11-28). Until now a triager could reach the
+person who filed a report only by closing it. Contract v4 adds and removes nothing; statuses and transitions are unchanged.
+
+- **Contract v4** (`report-contract.json`, `contract.py`, `types.py`, `types.ts`, `openapi.yaml`): report fields `awaiting`
+  (null | "reporter"), `awaitingSince`, `unread` (null | "answer" | "note"); audit rows gain `kind` (null | "question" |
+  "answer" | "note"); `reminderAfterDays` 7; `limits.messageMaxChars` 2000. A v3 record reads back with them null.
+  `report-contract.json` is mirrored byte-identically elsewhere, so its copies need re-mirroring.
+- **`POST /bugs/{id}/ask`** (admin): writes the question row and sets `awaiting`, then emails the reporter the question with a
+  link to their page plus `?report=<id>&reply=1`. A failed send is its own audit row and never undoes the question. 409 on a
+  closed report, or where `canNotify` is false.
+- **`POST /bugs/{id}/answer`** and **`/note`** (the reporter only; anyone else gets the 404 a missing report gets): an answer
+  ends the wait; a note may be added to an open report any time. Neither emails anyone; both set `unread`, which floats the
+  report up in the queue. **`POST /bugs/{id}/read`** (admin) clears it, with no audit row; given `seen`, only if nothing newer has
+  arrived (else 409), so a note written while a triager opens the report keeps its chip.
+- **Closing clears `awaiting`**, and an ask that races a close is refused (409) rather than leaving a closed report waiting.
+- **One reminder:** `bug_report.send_reminders(store, notifier, app_url=...)` emails each reporter whose question has waited
+  7 days, once per question, and audits it. Safe to run repeatedly and concurrently (each question is claimed by a
+  compare-and-set before the send; across processes on Postgres). The library has no scheduler: the service runs it from a scheduled job.
+- **Email:** `Notice` gains `about` ("closed" | "question" | "reminder") and `reply_url`; `render` has the question and
+  reminder templates beside the closing one. `AcsNotifier` is unchanged.
+- **Stores:** no schema change. The new fields live in the record JSON / `record` jsonb, like every field the list does not
+  filter on, so a live `reports` database needs no migration. `update_bug(..., expect=)` and `Conflict` are new.
+- **Widget 1.7.0:** `?report=<id>&reply=1` opens the reporter's report with the question and a reply box; with no question
+  waiting it takes a note; `openReport(id)` does the same from an app's own list. The address loses both parameters when
+  the panel closes.
+- **triage-ui 1.2.0:** Ask button and inline form, "Waiting on <name> · N days" and "Answered" / "New note" chips, unread
+  reports first, and the question, answer and notes in the history.
+- `bug_report.__version__` said 3.2.0 through 3.3.0; it is 3.4.0 now and a test keeps it equal to `pyproject.toml`.
+- Node backend: not ported (no mailer, no live consumer).
+
 ## widget v1.6.9 - 2026-11-23
 
 From the seal viewer: its 🐞 button vanished until a reload after an open info dialog went with the

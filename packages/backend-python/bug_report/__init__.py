@@ -25,10 +25,12 @@ from .proxy import create_proxy_blueprint, forward
 from .trust import Caller, TrustedCallers, trusted_caller
 from . import identity
 from .email import AcsNotifier, Notice, render
+from .ask import send_reminders
 from .store import (
     Store,
     StoreError,
     NotFound,
+    Conflict,
     InMemoryStore,
     FilesystemStore,
     BugRecord,
@@ -44,7 +46,7 @@ from .models import (
     valid_bug_id,
 )
 
-__version__ = "3.2.0"
+__version__ = "3.4.0"
 
 from . import contract
 from .contract import (
@@ -77,6 +79,7 @@ __all__ = [
     "AcsNotifier",
     "Notice",
     "render",
+    "send_reminders",
     "contract",
     "KINDS",
     "TRANSITIONS",
@@ -90,6 +93,7 @@ __all__ = [
     "Store",
     "StoreError",
     "NotFound",
+    "Conflict",
     "InMemoryStore",
     "FilesystemStore",
     "BugRecord",

@@ -189,3 +189,102 @@ describe("the status filter", () => {
     assert.match(urls[1], /[?&]status=open(&|$)/);
   });
 });
+
+describe("asking the reporter (contract v4)", () => {
+  const { summaryHtml, detailHtml, waited, unreadFirst, personName } = triage._internals;
+  const NOW = Date.parse("2026-11-28T12:00:00Z");
+  const OPEN = {
+    id: "bug-20261008-085736-1587da", title: "Add SKU to the graph", kind: "feature", tags: [],
+    status: "open", addedBy: "web", addedAt: "2026-10-08T08:57:36Z", screenshot: false,
+    actorEmail: "nigel.smith@example.com", actorName: "", details: "d", canNotify: true, canTriage: true,
+    awaiting: null, awaitingSince: null, unread: null, audit: [],
+  };
+
+  it("knows the spec's closed statuses, audit kinds and message limit", () => {
+    assert.deepEqual(triage.CLOSED_STATUSES, SPEC.closedStatuses);
+    assert.deepEqual(triage.AUDIT_KINDS, SPEC.auditKinds);
+    assert.equal(triage.MESSAGE_MAX_CHARS, SPEC.limits.messageMaxChars);
+  });
+
+  it("names people the way the spec README says", () => {
+    assert.equal(personName("", "chris.hamblin@x"), "Chris Hamblin");
+    assert.equal(personName("Ana Reporter", "x@y"), "Ana Reporter");
+    assert.equal(personName("", "ken@x"), "Ken");
+  });
+
+  it("shows who the report waits on, and for how long", () => {
+    const html = summaryHtml({ ...OPEN, awaiting: "reporter", awaitingSince: "2026-11-25T09:00:00Z" }, NOW);
+    assert.match(html, /bugt-waiting">Waiting on Nigel · 3 days</);
+    assert.equal(waited("2026-11-28T08:00:00Z", NOW), "today");
+    assert.equal(waited("2026-11-27T08:00:00Z", NOW), "1 day");
+    assert.ok(!/bugt-waiting/.test(summaryHtml(OPEN, NOW)), "no chip when nothing is awaited");
+  });
+
+  it("says Answered or New note until a triager reads it", () => {
+    assert.match(summaryHtml({ ...OPEN, unread: "answer" }, NOW), /bugt-unread">Answered</);
+    assert.match(summaryHtml({ ...OPEN, unread: "note" }, NOW), /bugt-unread">New note</);
+    assert.ok(!/bugt-unread/.test(summaryHtml(OPEN, NOW)));
+  });
+
+  it("floats a report with an unread answer or note to the top, keeping the rest in order", () => {
+    const rows = ["a", "b", "c", "d"].map((id) => ({ id, unread: id === "c" ? "note" : null }));
+    assert.deepEqual(unreadFirst(rows).map((r) => r.id), ["c", "a", "b", "d"]);
+  });
+
+  it("offers Ask only where the reporter can be emailed and the report is open or triaged", () => {
+    assert.match(detailHtml(OPEN, { endpoint: "/api/bugs" }), /data-ask="open">Ask Nigel</);
+    assert.match(detailHtml({ ...OPEN, status: "triaged" }, { endpoint: "/api/bugs" }), /data-ask="open"/);
+    assert.ok(!/data-ask/.test(detailHtml({ ...OPEN, canNotify: false }, { endpoint: "/api/bugs" })));
+    assert.ok(!/data-ask/.test(detailHtml({ ...OPEN, status: "resolved" }, { endpoint: "/api/bugs" })));
+    assert.match(detailHtml(OPEN, { endpoint: "/api/bugs" }), /<form class="bugt-ask" hidden>.*maxlength="2000"/s);
+  });
+
+  it("shows the question, the answer and a note in the history, escaped and in full", () => {
+    const html = detailHtml({ ...OPEN, audit: [
+      { changedAt: "2026-11-25T09:00:00Z", changedBy: "ken.moynihan@x", changedByName: "Ken Moynihan",
+        fromStatus: "open", toStatus: "open", note: "Which <b>graph</b>?", kind: "question" },
+      { changedAt: "2026-11-26T09:00:00Z", changedBy: "nigel.smith@example.com", changedByName: "",
+        fromStatus: "open", toStatus: "open", note: "The day history.", kind: "answer" },
+      { changedAt: "2026-11-27T09:00:00Z", changedBy: "nigel.smith@example.com", changedByName: "",
+        fromStatus: "open", toStatus: "open", note: "Machine 9 too.", kind: "note" },
+      { changedAt: "2026-11-25T09:00:01Z", changedBy: "ken.moynihan@x", fromStatus: "open", toStatus: "open",
+        note: "emailed Nigel", kind: null },
+    ] }, { endpoint: "/api/bugs" });
+    assert.match(html, /<strong>Ken Moynihan asked<\/strong><div class="bugt-msg-text">Which &lt;b&gt;graph&lt;\/b&gt;\?/);
+    assert.match(html, /<strong>Nigel Smith answered<\/strong><div class="bugt-msg-text">The day history\./);
+    assert.match(html, /<strong>Nigel Smith added a note<\/strong>/);
+    assert.match(html, /open → open · ken\.moynihan@x · <span class="bugt-audit-note">emailed Nigel/);
+  });
+
+  it("asks through POST /<id>/ask and surfaces the server's refusal", async () => {
+    const calls = [];
+    const list = { innerHTML: "", querySelectorAll: () => [] };
+    const root = { ownerDocument: {}, innerHTML: "", addEventListener() {},
+                   querySelector: (sel) => (sel === ".bugt-list" ? list : null) };
+    let refuse = false;
+    const fetch = async (url, init) => {
+      calls.push([url, init]);
+      if (url.endsWith("/ask") && refuse) return { ok: false, status: 409, json: async () => ({ error: "this report has no address to ask" }) };
+      return { ok: true, status: 200, json: async () => (url.endsWith("/ask") ? { notified: { ok: true } } : { bugs: [] }) };
+    };
+    const view = triage.mount({ root, fetch, endpoint: "/api/bugs" });
+    const out = await view.ask(OPEN.id, "Which graph?");
+    const [url, init] = calls.find(([u]) => u.endsWith("/ask"));
+    assert.equal(url, `/api/bugs/${OPEN.id}/ask`);
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), { question: "Which graph?" });
+    assert.deepEqual(out.notified, { ok: true });
+    refuse = true;
+    await assert.rejects(view.ask(OPEN.id, "again"), /no address to ask/);
+  });
+});
+
+describe("marking read (contract v4)", () => {
+  it("sends the time of the latest answer or note it showed", () => {
+    const { lastReporterMessageAt } = triage._internals;
+    assert.equal(lastReporterMessageAt({ audit: [
+      { kind: "question", changedAt: "1" }, { kind: "answer", changedAt: "2" },
+      { kind: null, changedAt: "3" }, { kind: "note", changedAt: "4" }, { kind: "question", changedAt: "5" }] }), "4");
+    assert.equal(lastReporterMessageAt({ audit: [] }), null);
+  });
+});

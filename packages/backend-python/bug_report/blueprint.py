@@ -14,13 +14,13 @@ from typing import Callable
 from flask import Blueprint, abort, jsonify, request, send_file
 
 from . import contract
-from .email import Notice
+from .ask import email_reporter
+from .models import now_iso as _now_iso
 from .models import (
     BUG_DETAILS_MAX,
     BUG_SCREENSHOT_MAX,
     BUG_STATUSES,
     new_bug_id,
-    person_name,
     screenshot_content_type,
     valid_bug_id,
 )
@@ -28,6 +28,7 @@ from .trust import ENVIRON_KEY, TRUST_REFUSAL_HEADER
 from .store import (
     AuditEntry,
     BugRecord,
+    Conflict,
     NotFound,
     Store,
 )
@@ -36,25 +37,6 @@ log = logging.getLogger(__name__)
 
 #: the list filters a Store takes: the contract's, less the two the route itself reads
 _STORE_FILTERS = tuple(f for f in contract.LIST_FILTERS if f not in ("status", "days"))
-
-_last_now_ns = 0
-
-
-def _now_iso() -> str:
-    """ISO-8601 UTC with microsecond precision, monotonically increasing
-    within the process. Microseconds matter for sort stability when many
-    reports land in the same second (test loops, agent bursts); the
-    monotonic guard ensures even faster-than-clock-resolution bursts get
-    distinct timestamps."""
-    global _last_now_ns
-    ns = time.time_ns()
-    if ns <= _last_now_ns:
-        ns = _last_now_ns + 1000  # bump by 1µs
-    _last_now_ns = ns
-    s, us = divmod(ns, 1_000_000_000)
-    us //= 1000
-    return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(s))}.{us:06d}Z"
-
 
 def _since_iso(days: int) -> str:
     return time.strftime(
@@ -440,18 +422,7 @@ def create_blueprint(
                        and new_status in ("resolved", "declined"))
         if will_notify and not note.strip():
             return jsonify({"error": "a note for the reporter is required to email them"}), 400
-        if actor_identity is not None:
-            # the checked identity, not the body's claim
-            closer_email, changed_by_name = _identity(request)
-            changed_by = (closer_email or default_actor_email or "admin")[:200]
-        else:
-            changed_by = (
-                payload.get("changedBy") or payload.get("changed_by") or default_actor_email or "admin"
-            )[:200]
-            changed_by_name = str(
-                payload.get("changedByName") or payload.get("changed_by_name") or ""
-            ).strip()[:200]
-            closer_email = changed_by if "@" in changed_by else ""
+        changed_by, changed_by_name, closer_email = _admin_actor(payload)
 
         old_status = old
         if new_status == old_status and not changes:
@@ -463,8 +434,14 @@ def create_blueprint(
         described = _describe(bug, {a: v for a, v in changes.items()
                                     if not (decline_row and a == "duplicate_of")})
         if changes or decline_row:
+            # Closing ends any wait on the reporter (contract v4): nobody is waiting on a closed report.
+            # Unconditional, not "if the record read above awaits": an ask landing in between must not survive.
+            ends_wait = {}
+            if decline_row and contract.is_closed(new_status):
+                ends_wait = {"awaiting": None, "awaiting_since": None, "reminded_at": None}
             # one atomic write of status and fields together (no lost update)
-            bug = store.update_bug(bug_id, status=new_status if decline_row else None, changes=changes)
+            bug = store.update_bug(bug_id, status=new_status if decline_row else None,
+                                   changes={**changes, **ends_wait})
         if decline_row:
             store.append_audit(bug_id, AuditEntry(
                 changed_at=_now_iso(),
@@ -494,38 +471,143 @@ def create_blueprint(
     def _notify(bug, new_status, note, closer_email, changed_by, changed_by_name) -> dict:
         """Email the reporter after the change is safely written. Never raises
         and never undoes the change; the outcome is its own audit row."""
-        to = bug.actor_email
-        who = person_name(bug.actor_name, to) or "the reporter"
-        error = ""
-        if notifier is None:
-            error = "email is not set up on this server"
-        elif not to:
-            error = "this report has no address to email"
-        else:
-            try:
-                notifier(Notice(
-                    to_email=to, to_name=person_name(bug.actor_name, to),
-                    title=bug.title, note=note.strip(), status=new_status,
-                    bug_id=bug.id, filed_at=bug.added_at, page_url=bug.meta_url,
-                    app_url=app_url, closer_email=closer_email,
-                    closer_name=person_name(changed_by_name, closer_email),
-                ))
-            except Exception as e:
-                log.warning("bug notify: %s: %s", bug.id, e)
-                error = (str(e) or type(e).__name__)[:200]
-        label = f"{who} <{to}>" if to else who
+        return email_reporter(store, notifier, bug, about="closed", text=note, by_email=closer_email,
+                              by_name=changed_by_name, changed_by=changed_by,
+                              changed_by_name=changed_by_name, app_url=app_url)
+
+    def _admin_actor(payload) -> tuple[str, str, str]:
+        """(changed_by, changed_by_name, their email or "") for an admin's change: the checked
+        identity when the app gave one, else the body's claim, as PATCH always did."""
+        if actor_identity is not None:
+            email, name = _identity(request)
+            return (email or default_actor_email or "admin")[:200], name, email
+        changed_by = (payload.get("changedBy") or payload.get("changed_by") or default_actor_email or "admin")[:200]
+        name = str(payload.get("changedByName") or payload.get("changed_by_name") or "").strip()[:200]
+        return changed_by, name, changed_by if "@" in changed_by else ""
+
+    # ----- the conversation: ask, answer, note, read (contract v4, 3.4.0) ----
+
+    def _message(payload, key):
+        """The text of a question, answer or note, or a (status, error) refusal. Never cut short."""
+        text = str(payload.get(key) or "").strip()
+        if not text:
+            return None, (400, f"{key} is required")
+        if len(text) > contract.MESSAGE_MAX_CHARS:
+            return None, (400, f"{key} is at most {contract.MESSAGE_MAX_CHARS} characters")
+        return text, None
+
+    def _conversation_row(bug, kind, text, by, by_name, at=None):
         store.append_audit(bug.id, AuditEntry(
-            changed_at=_now_iso(),
-            to_status=new_status,
-            from_status=new_status,
-            changed_by=changed_by,
-            changed_by_name=changed_by_name,
-            note=(f"email to {label} failed: {error}" if error else f"emailed {label}")[:500],
+            changed_at=at or _now_iso(), to_status=bug.status, from_status=bug.status,
+            changed_by=by, changed_by_name=by_name, note=text, kind=kind,
         ))
-        out = {"ok": not error, "to": to}
-        if error:
-            out["error"] = error
-        return out
+
+    @bp.route(f"{url_prefix}/<bug_id>/ask", methods=["POST"])
+    def api_ask(bug_id: str):
+        """An admin asks the reporter a question: the audit row and `awaiting` first, the email second."""
+        if not is_admin(request):
+            abort(403)
+        if not valid_bug_id(bug_id):
+            return jsonify({"error": "invalid id"}), 400
+        try:
+            bug = store.get_bug(bug_id)
+        except NotFound:
+            return jsonify({"error": "not found"}), 404
+        payload = request.get_json(silent=True) or {}
+        question, refused = _message(payload, "question")
+        if refused:
+            return jsonify({"error": refused[1]}), refused[0]
+        if contract.is_closed(bug.status):
+            return jsonify({"error": f"cannot ask about a {bug.status} report; reopen it first"}), 409
+        # the same condition the UI reads as canNotify: there must be someone to ask, and a way to reach them
+        if not bug.actor_email:
+            return jsonify({"error": "this report has no address to ask"}), 409
+        if notifier is None:
+            return jsonify({"error": "email is not set up on this server"}), 409
+        changed_by, changed_by_name, asker_email = _admin_actor(payload)
+        # a second question replaces the wait (and gets its own reminder)
+        try:   # the status checked above must still hold when the wait is set (a close may land in between)
+            bug = store.update_bug(bug_id, changes={"awaiting": "reporter", "awaiting_since": _now_iso(),
+                                                    "reminded_at": None}, expect={"status": bug.status})
+        except Conflict:
+            return jsonify({"error": "the report changed while asking; reload and try again"}), 409
+        _conversation_row(bug, "question", question, changed_by, changed_by_name)
+        notified = email_reporter(store, notifier, bug, about="question", text=question,
+                                  by_email=asker_email, by_name=changed_by_name, changed_by=changed_by,
+                                  changed_by_name=changed_by_name, app_url=app_url)
+        full = _detail(bug)
+        full["canNotify"] = True
+        full["notified"] = notified
+        return jsonify(full)
+
+    def _reporters_own(bug_id):
+        """The report, if the caller filed it; else a (status, body) refusal. Anyone else, an admin
+        included, gets exactly the 404 a missing report gets (as `_seen` answers)."""
+        if not valid_bug_id(bug_id):
+            return None, (400, "invalid id")
+        me = _caller_email(request)
+        try:
+            bug = store.get_bug(bug_id)
+        except NotFound:
+            return None, (404, "not found")
+        if not me or (bug.actor_email or "").strip().lower() != me:
+            return None, (404, "not found")
+        return bug, None
+
+    def _reporter_says(bug_id, kind):
+        bug, refused = _reporters_own(bug_id)
+        if refused:
+            return jsonify({"error": refused[1]}), refused[0]
+        payload = request.get_json(silent=True) or {}
+        text, refused = _message(payload, kind)
+        if refused:
+            return jsonify({"error": refused[1]}), refused[0]
+        if contract.is_closed(bug.status):
+            return jsonify({"error": f"this report is {bug.status}; it takes no more {kind}s"}), 409
+        if kind == "answer" and bug.awaiting != "reporter":
+            return jsonify({"error": "no question is waiting for an answer; add a note instead"}), 409
+        # `unread_at` is the message's own time, the same one its audit row carries: /read clears
+        # only the message the triager saw (it sends that time back as `seen`).
+        at = _now_iso()
+        changes = {"unread": kind, "unread_at": at}
+        if kind == "answer":
+            changes.update(awaiting=None, awaiting_since=None, reminded_at=None)
+        bug = store.update_bug(bug_id, changes=changes)
+        _conversation_row(bug, kind, text, bug.actor_email, bug.actor_name, at)
+        return jsonify(_detail(bug))
+
+    @bp.route(f"{url_prefix}/<bug_id>/answer", methods=["POST"])
+    def api_answer(bug_id: str):
+        """The reporter answers the open question: it is recorded and the wait ends. No email."""
+        return _reporter_says(bug_id, "answer")
+
+    @bp.route(f"{url_prefix}/<bug_id>/note", methods=["POST"])
+    def api_note(bug_id: str):
+        """The reporter adds to their own open report, asked or not. No email: the queue shows it."""
+        return _reporter_says(bug_id, "note")
+
+    @bp.route(f"{url_prefix}/<bug_id>/read", methods=["POST"])
+    def api_read(bug_id: str):
+        """A triager has read the reporter's latest answer or note: `unread` goes back to null.
+        A read marker, not a change to the report, so no audit row. Idempotent.
+
+        Body ``{"seen": <changedAt of the latest answer or note the triager was shown>}``: cleared only
+        if nothing newer has arrived since (else 409, and the marker stays). No ``seen``: cleared."""
+        if not is_admin(request):
+            abort(403)
+        if not valid_bug_id(bug_id):
+            return jsonify({"error": "invalid id"}), 400
+        seen = ((request.get_json(silent=True) or {}) if request.is_json else {}).get("seen")
+        try:
+            bug = store.get_bug(bug_id)
+            if bug.unread is not None:
+                bug = store.update_bug(bug_id, changes={"unread": None, "unread_at": None},
+                                       expect={"unread_at": seen} if seen else None)
+        except NotFound:
+            return jsonify({"error": "not found"}), 404
+        except Conflict:
+            return jsonify({"error": "the reporter has written again since"}), 409
+        return jsonify(_detail(bug))
 
     # ----- POST / DELETE /bugs/<id>/vote (3.0.0) -----------------------
 

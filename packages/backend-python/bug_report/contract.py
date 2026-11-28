@@ -134,3 +134,23 @@ LIST_FILTERS = ("status", "days", "app", "kind", "area", "priority")
 def product_for_app(app):
     """The product an app belongs to, or None for no / an unknown app."""
     return APP_PRODUCTS.get(app) if app else None
+
+
+# --- v4 (2026-11-28): ask the reporter ---------------------------------------
+# Mirrors report-contract.json `awaitingValues`, `auditKinds`, `unreadValues`,
+# `reminderAfterDays`, `limits.messageMaxChars`; tests/test_contract.py fails if they drift.
+
+#: who a report is waiting on: null (nobody) or the reporter, from an ask until the answer or a close
+AWAITING_VALUES = ("reporter",)
+
+#: the audit rows that are a conversation; every other row has kind null
+AUDIT_KINDS = ("question", "answer", "note")
+
+#: the reporter's latest message a triager has not marked read
+UNREAD_VALUES = ("answer", "note")
+
+#: one reminder this many days after an unanswered question, then nothing more
+REMINDER_AFTER_DAYS = 7
+
+#: a question, answer or note is at most this long (refused, never cut)
+MESSAGE_MAX_CHARS = 2000

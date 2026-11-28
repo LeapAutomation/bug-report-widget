@@ -205,6 +205,39 @@ identity; `BUG_NOTIFY_CLIENT_ID` for a user-assigned one) or `ACS_CONNECTION_STR
 `BUG_NOTIFY_DOMAINS` (comma list; an address outside it is refused). Any `notifier(notice) -> message id` that
 raises on failure works in its place.
 
+## Asking the reporter a question (3.4.0, contract v4)
+
+A triager can ask the person who filed a report a question without closing it. Waiting on the reporter is a field
+(`awaiting`), not a status: the report stays open or triaged. Needs the same `notifier` and `actor_identity` as above.
+
+| Route | Who | What it does |
+|---|---|---|
+| `POST /bugs/<id>/ask {question}` | admin | Audit row `kind: question`; `awaiting: "reporter"`, `awaitingSince: now`; then emails the reporter the question with a link to `<their page>?report=<id>&reply=1`, which opens the widget's reply box (widget 1.7.0). The outcome is its own audit row and `notified` in the response, as for closing. 409 on a closed report, or where `canNotify` is false. |
+| `POST /bugs/<id>/answer {answer}` | the reporter | Audit row `kind: answer`; clears `awaiting`; `unread: "answer"`. 409 when no question is waiting. |
+| `POST /bugs/<id>/note {note}` | the reporter | Any time on an open or triaged report. Audit row `kind: note`; `unread: "note"`. |
+| `POST /bugs/<id>/read {seen?}` | admin | `unread` back to null (no audit row). The triage UI calls it when a triager opens the report, with `seen` = the latest answer or note it showed; one written since keeps the marker (409). |
+
+"The reporter" is the caller whose address equals the report's `actorEmail` (without case), checked as for what a
+non-admin may see. Anyone else, an admin included, gets the 404 a missing report gets. Texts are at most 2000
+characters (a 400, never cut). Answers and notes email nobody: the queue shows them. Closing a report clears `awaiting`.
+
+**The one reminder.** The library has no scheduler. `send_reminders(store, notifier, app_url=...)` emails each reporter
+whose question has waited 7 days (`contract.REMINDER_AFTER_DAYS`) with no answer, once per question, and records
+`reminded <name> <address>` (or the failure) in the audit. It is safe to run as often as you like: each question is claimed by a compare-and-set on the record before anything
+is sent, so it is never sent twice (across processes on `PostgresStore`; one job at a time on `FilesystemStore`, whose
+lock is per process), and a failed send is not retried. With no notifier it claims nothing. A service runs it from a scheduled job:
+
+```python
+from bug_report import send_reminders
+for r in send_reminders(store, AcsNotifier.from_env(), app_url=APP_URL):
+    print(r)   # {"id", "ok", "to", "error"?}
+```
+
+**Stores.** No schema change: the new fields live in the record (the JSON file, or the `record` jsonb column), like
+every field the list does not filter on, and audit rows gain `kind` inside their JSON. A record written before 3.4.0
+reads back with the new fields null. `update_bug` takes `expect={attr: value}` and raises `Conflict` (changing
+nothing) when the record no longer holds those values.
+
 Open-by-default for POST and single-bug GET is deliberate: any user (or agent) can file, and the user who filed should be able to read back their own report. Tighten in your own auth wrapper if your threat model needs it.
 
 ## Stores

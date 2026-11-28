@@ -1,4 +1,4 @@
-"""Telling the reporter their report was closed, by email.
+"""Telling the reporter their report was closed, or asking them a question, by email.
 
 ``create_blueprint(notifier=...)`` takes any ``notifier(notice) -> str`` that
 returns a message id and raises on failure. This module ships the pieces a
@@ -31,6 +31,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+from .contract import REMINDER_AFTER_DAYS
 from .models import first_name, person_name
 
 log = logging.getLogger(__name__)
@@ -39,20 +40,32 @@ FROM_NAME = "Leap bug reports"
 SEND_TIMEOUT = 30  # seconds the poller may be waited on: bounded, and short enough for a click in the Bugs panel
 
 
+#: what a Notice is about: the report was closed, a triager asked a question, or the one reminder of it
+ABOUT = ("closed", "question", "reminder")
+
+
 @dataclass
 class Notice:
-    """One closed report, as the blueprint hands it to a notifier."""
+    """One email to a reporter, as the blueprint hands it to a notifier.
+
+    ``about`` (3.4.0) is ``"closed"`` (the report was resolved or declined;
+    ``note`` is the closing note), ``"question"`` (``note`` is the question) or
+    ``"reminder"`` (the same question, unanswered after
+    ``contract.REMINDER_AFTER_DAYS``). ``closer_*`` is whoever closed or asked:
+    the email's sign-off and its reply-to. ``reply_url`` opens the widget's reply box."""
     to_email: str
     to_name: str
     title: str
     note: str
-    status: str            # "resolved" | "declined"
+    status: str            # the report's status: "resolved" | "declined" when closed
     bug_id: str
     filed_at: str = ""     # ISO timestamp
     page_url: str = ""     # the report's metaUrl
     app_url: str = ""
     closer_email: str = ""
     closer_name: str = ""
+    about: str = "closed"
+    reply_url: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +82,12 @@ def _one_line(s: str) -> str:
 
 def _subject(n: Notice) -> str:
     title = _one_line(n.title)
+    if n.about == "question":
+        return f"A question about your report: {title}"
+    if n.about == "reminder":
+        return f"Reminder: a question about your report: {title}"
+    if n.about != "closed":
+        raise ValueError(f"no email about {n.about!r}")
     if n.status == "resolved":
         return f"Fixed: {title}"
     if n.status == "declined":
@@ -104,19 +123,38 @@ def _pretty_date(iso: str) -> str:
     return f"{d.day} {d:%B} {d.year}"
 
 
+def _is_http(u: str) -> bool:
+    return (u or "").startswith(("http://", "https://"))
+
+
 def render(notice: Notice) -> tuple[str, str]:
-    """``(subject, html)`` for a closed report. Everything from the report is
-    HTML-escaped; only http(s) URLs become links."""
+    """``(subject, html)`` for a closed report, a question or its reminder.
+    Everything from the report is HTML-escaped; only http(s) URLs become links."""
     subject = _subject(notice)
     hi = first_name(notice.to_name, notice.to_email)
     closer = person_name(notice.closer_name, notice.closer_email)
     when = _pretty_date(notice.filed_at)
-    link = next((u for u in (notice.page_url, notice.app_url)
-                 if (u or "").startswith(("http://", "https://"))), "")
+    link = next((u for u in (notice.page_url, notice.app_url) if _is_http(u)), "")
 
     parts = [f"<p>Hi {_html.escape(hi)},</p>" if hi else "<p>Hello,</p>"]
-    parts.append(f"<p>{_note_html(notice.note.strip())}</p>")
-    parts.append(f"<p>— {_html.escape(closer or FROM_NAME)}</p>")
+    if notice.about in ("question", "reminder"):
+        asker = _html.escape(closer or "Someone looking at your report")
+        title = _html.escape(_one_line(notice.title))
+        lead = (f"{asker} asked you a question about your report “{title}” "
+                f"{REMINDER_AFTER_DAYS} days ago, and is still waiting for your answer:"
+                if notice.about == "reminder" else f"{asker} has a question about your report “{title}”:")
+        parts.append(f"<p>{lead}</p>")
+        parts.append('<blockquote style="margin:0 0 0 4px;padding:4px 12px;border-left:3px solid #ccc">'
+                     f"{_note_html(notice.note.strip())}</blockquote>")
+        if _is_http(notice.reply_url):
+            u = _html.escape(notice.reply_url, quote=True)
+            parts.append(f'<p><a href="{u}">Answer the question</a>. The link opens the page you reported '
+                         "from with a reply box; your answer is kept with the report.</p>")
+        else:
+            parts.append("<p>Open the page you reported from and use the 🐞 button to answer.</p>")
+    else:
+        parts.append(f"<p>{_note_html(notice.note.strip())}</p>")
+        parts.append(f"<p>— {_html.escape(closer or FROM_NAME)}</p>")
 
     said = "You reported this"
     if when:

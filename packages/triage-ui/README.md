@@ -54,6 +54,17 @@ themes this by setting properties and never a selector — see
 its own **text** colour, because tinting type with the same value as the
 dot is how a palette ships unreadable labels.
 
+## Asking the reporter (1.2.0, contract v4)
+
+Needs `bug-report-py` 3.4.0 or later behind the endpoint.
+
+- **Ask <name>** sits beside the transitions where the server can email the reporter (`canNotify`) and the report is
+  open or triaged. It opens an inline form; sending posts `POST <endpoint>/<id>/ask`.
+- **Waiting on <name> · N days** is a chip on a report waiting on its reporter.
+- **Answered** / **New note** is a chip on a report whose reporter has written since a triager last opened it. Those
+  reports float to the top of the list. Opening one marks it read (`POST <endpoint>/<id>/read`).
+- The history shows each question, answer and note in full, with who said it.
+
 ## What it renders
 
 Collapsed: title, status, kind, date, channel, 📷, and an `agent` chip for

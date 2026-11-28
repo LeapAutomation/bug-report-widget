@@ -13,6 +13,7 @@ Kind = Literal["bug", "feature"]
 Priority = Literal["now", "next", "later"]
 Product = Literal["PikPak", "Seal", "Placement", "Internal"]
 App = Literal["stoppages", "fleet", "report", "placements", "sealviewer", "leaphq"]
+AuditKind = Literal["question", "answer", "note"]  # contract v4
 
 
 class TranscriptTurn(TypedDict, total=False):
@@ -61,6 +62,10 @@ class BugSummary(TypedDict):
     duplicateOf: NotRequired[str | None]
     votes: NotRequired[int]
     myVote: NotRequired[bool]  # whether the caller has voted (backends 3.3.0; Python backend only)
+    # Contract v4 (backends 3.4.0; Python backend only). A v3 record reads back with these null.
+    awaiting: NotRequired[Literal["reporter"] | None]  # from an ask until the answer or a close
+    awaitingSince: NotRequired[str | None]  # when the open question was asked
+    unread: NotRequired[Literal["answer", "note"] | None]  # the reporter's latest message, until POST /read
 
 
 class AuditEntry(TypedDict):
@@ -69,7 +74,8 @@ class AuditEntry(TypedDict):
     changedByName: NotRequired[str]  # "" when unknown (backends 2.2.0)
     fromStatus: Status | None
     toStatus: Status
-    note: NotRequired[str]
+    note: NotRequired[str]  # the text, on a question, answer or note row
+    kind: NotRequired[AuditKind | None]  # contract v4; null on every other row
 
 
 class Bug(BugSummary):
@@ -80,7 +86,7 @@ class Bug(BugSummary):
     transcript: NotRequired[list[TranscriptTurn] | None]
     canNotify: NotRequired[bool]  # GET /bugs/<id> only (backends 2.2.0)
     canTriage: NotRequired[bool]  # whether the caller may triage: the app's is_admin (backends 3.3.0; Python only)
-    notified: NotRequired["Notified"]  # PATCH response only, when notify was requested (backends 2.2.0)
+    notified: NotRequired["Notified"]  # PATCH with notify, and POST /ask (backends 2.2.0, 3.4.0)
     audit: list[AuditEntry]
 
 
@@ -117,6 +123,22 @@ class BugPatch(TypedDict, total=False):
     changedBy: str
     changedByName: str
     notify: bool  # email the reporter on resolved/declined; needs note (backends 2.2.0)
+
+
+class BugAsk(TypedDict):
+    question: str  # POST /bugs/<id>/ask, admin; <= 2000 chars (backends 3.4.0)
+
+
+class BugAnswer(TypedDict):
+    answer: str  # POST /bugs/<id>/answer, the reporter only; <= 2000 chars (backends 3.4.0)
+
+
+class BugNote(TypedDict):
+    note: str  # POST /bugs/<id>/note, the reporter only; <= 2000 chars (backends 3.4.0)
+
+
+class BugRead(TypedDict, total=False):
+    seen: str  # POST /bugs/<id>/read: changedAt of the latest answer or note shown (backends 3.4.0)
 
 
 class ApiError(TypedDict):

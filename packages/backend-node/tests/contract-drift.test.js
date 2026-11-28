@@ -8,7 +8,7 @@ import { APP_PRODUCTS, BUG_STATUSES, KINDS, KIND_TAGS, PRIORITIES, TRIAGE_FIELDS
 const SPEC = JSON.parse(readFileSync(new URL("../../spec/report-contract.json", import.meta.url), "utf8"));
 
 test("the mirror matches report-contract.json", () => {
-  assert.equal(SPEC.version, 3);
+  assert.equal(SPEC.version, 4);  // v4 adds the ask-the-reporter fields and routes; not ported to Node
   assert.deepEqual(BUG_STATUSES, SPEC.statuses);
   assert.deepEqual(KINDS, SPEC.kinds);
   assert.deepEqual(KIND_TAGS, SPEC.kindTags);
