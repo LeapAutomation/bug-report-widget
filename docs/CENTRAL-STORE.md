@@ -10,7 +10,7 @@
   - daily report 7;
   - fleet 63;
   - LeapHQ 69.
-- **Ask the reporter (contract v4, library `backends-v3.4.0`, 2026-11-28):** built in the library, widget 1.7.0 and triage-ui 1.2.0; not yet in the service, the apps or the BugQueue. A triager asks a question, the reporter answers by a link to the widget, notes any time, one reminder after 7 days. No schema change. Needs: the service on 3.4.0 with a daily job calling `send_reminders`; every app on widget 1.7.0 before the BugQueue offers Ask.
+- **Ask the reporter (contract v4, library `backends-v3.4.0`, 2026-11-28):** a triager asks a question, the reporter answers by a link to the widget, notes any time, one reminder after 7 days. No schema change. State on 2026-11-28: the service runs 3.4.0 with the daily `send_reminders` job (leap-reports PR 15); the daily report, StoppageViewer, the fleet dashboard and LeapHQ have merged widget 1.7.0, and each app's `/api/bugs` had to be taught to forward `ask`/`answer`/`note`/`read`; PlacementImageViewer and the seal viewer have not. Widget 1.7.1 fixes the reply box's error text and is the version to vendor from here on. The BugQueue offers Ask only once every app runs 1.7.0 or later.
 - **Not built yet:** the BugQueue's Product → App → Area roll-up, and the area, priority, owner, parent and duplicate fields in the UI. The store and the API carry them already.
 - **Old stores** are kept read-only for 30 days from cutover, then deleted on Ken's approval: Azure Files `bugs/` on four shares, fleet's Postgres `bugs`, LeapHQ's Azure Tables.
 

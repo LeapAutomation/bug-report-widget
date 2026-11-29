@@ -20,6 +20,8 @@
  * about your report" email) opens the reporter's own report with the question
  * and a reply box; `BugReportWidget.init().openReport(id)` does the same from an
  * app's own list, where the reporter can add a note to an open report.
+ * 1.7.1: a refused answer or note shows the server's words when the error is
+ * `{code, message}` (LeapHQ), not "[object Object]".
  *
  * UMD: also exports `BugReportWidget` on `window` for tests + programmatic
  * use. In Node (no DOM), exports `createController` etc. for unit testing
@@ -1329,6 +1331,15 @@
   var MESSAGE_MAX_CHARS = 2000;   // report-contract.json limits.messageMaxChars
   var CLOSED_STATUSES = ["resolved", "declined"];
 
+  // The words of a refusal body, whichever shape the app's server sends:
+  // `{error: "..."}` (bug-report-py, the central store) or
+  // `{error: {code, message}}` (LeapHQ). Else the fallback (1.7.1).
+  function errorText(data, fallback) {
+    var e = data && data.error;
+    if (e && typeof e === "object") e = e.message;
+    return typeof e === "string" && e ? e : fallback;
+  }
+
   // `?report=<id>&reply=1` -> the id, else null. Both are needed: `report=` alone
   // may be an app's own deep link to a row in its queue.
   function replyParams(search) {
@@ -1786,9 +1797,7 @@
           try { jp = resp && resp.json ? Promise.resolve(resp.json()) : Promise.resolve({}); }
           catch (e) { jp = Promise.resolve({}); }
           return jp.catch(function () { return {}; }).then(function (data) {
-            var msg = (data && (data.error && (data.error.message || data.error))) ||
-                      ("Could not submit (HTTP " + (resp && resp.status) + ")");
-            ui.showError(String(msg));
+            ui.showError(errorText(data, "Could not submit (HTTP " + (resp && resp.status) + ")"));
           });
         }
         // Only close the modal this submit belongs to: if the reporter
@@ -1980,7 +1989,7 @@
               return;
             }
             return readJson(resp).then(function (data) {
-              failed(String((data && data.error) || "Could not send (HTTP " + (resp && resp.status) + ")"));
+              failed(errorText(data, "Could not send (HTTP " + (resp && resp.status) + ")"));
             });
           }, function (err) { failed("Network error: " + ((err && err.message) || err)); });
         },
@@ -2064,6 +2073,7 @@
     replyParams: replyParams,
     withoutReplyParams: withoutReplyParams,
     replyView: replyView,
+    errorText: errorText,
     BUG_ID_RE: BUG_ID_RE,
     openViewer: function (src, opts) {
       return openViewer({ document: document, window: window }, src, opts);

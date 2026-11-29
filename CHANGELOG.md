@@ -2,6 +2,14 @@
 
 All notable changes to this monorepo.
 
+## widget v1.7.1 - 2026-11-28
+
+- **A refused answer or note says why.** On an app whose server answers `{error: {code, message}}` (LeapHQ), the reply box
+  showed "[object Object]" when a send was refused, for example answering a report that had just been closed or a reply over
+  2000 characters. It now shows the message. Filing already read both shapes; both paths now share one `errorText`.
+  Tests: `reply.test.js` (a 409 in LeapHQ's shape; `errorText` on both shapes and on junk), both failing on 1.7.0.
+- **Apps:** re-vendor `packages/widget/src/bug-report.js`. Nothing else changes; 1.7.0 still satisfies rollout rule 3.
+
 ## backends v3.4.0, widget v1.7.0, triage-ui v1.2.0 - 2026-11-28 (`bug-report-py` 3.4.0, contract v4)
 
 Ask the reporter a question and keep the report open (Ken's decisions, 2026-11-28). Until now a triager could reach the
