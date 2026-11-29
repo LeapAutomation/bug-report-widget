@@ -192,3 +192,21 @@ test("the question's text is shown as text, never as markup", async () => {
   const panel = src.slice(src.indexOf("function buildReplyPanel"), src.indexOf("// ─── Controller (one per page)"));
   assert.ok(panel.length > 100 && !/innerHTML/.test(panel), "the panel builds with textContent only");
 });
+
+test("a refusal shaped {code, message} (LeapHQ) shows the message, not [object Object] (1.7.1)", async () => {
+  const h = harness({ postStatus: 409, postBody: { error: { code: "closed", message: "this report is closed" } } });
+  h.ctl.openReport(ID);
+  await opened();
+  h.q("-text").value = "x";
+  h.q("-send").click();
+  await opened();
+  assert.equal(h.q("-error").textContent, "this report is closed");
+});
+
+test("errorText reads both refusal shapes and falls back on anything else", () => {
+  assert.equal(widget.errorText({ error: "too long" }, "fb"), "too long");
+  assert.equal(widget.errorText({ error: { code: "x", message: "closed" } }, "fb"), "closed");
+  for (const body of [{}, null, { error: {} }, { error: { code: "x" } }, { error: 42 }, { error: "" }]) {
+    assert.equal(widget.errorText(body, "fb"), "fb", JSON.stringify(body));
+  }
+});
