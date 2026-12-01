@@ -76,6 +76,9 @@ def test_file_for_belongs_to_the_named_app_only():
 def test_file_for_must_be_sets_not_strings():
     with pytest.raises(TypeError):
         TrustedCallers(TRUSTED, verify, file_for={"placements": "sealviewer"})
+    # called on its own too: a string would be a substring test, letting "seal" win
+    with pytest.raises(TypeError):
+        trusted_caller_with({"placements": "sealviewer"}, app_headers(**{"X-Leap-App": "seal"}))
 
 
 def test_filing_for_another_app_stamps_the_report_and_says_so_but_admin_stays_the_persons():

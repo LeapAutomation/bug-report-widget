@@ -69,9 +69,18 @@ def _header(request, name: str) -> str:
     return unquote(request.headers.get(name, "")).strip()
 
 
+def _file_for(file_for: dict | None) -> dict:
+    """``file_for`` as {app: frozenset of apps}. A string value is refused: ``"x" in "sealviewer"`` would be a
+    substring test, letting ``seal`` win."""
+    if any(isinstance(v, str) for v in (file_for or {}).values()):
+        raise TypeError("file_for maps an app to a set of apps, not to one string")
+    return {k: frozenset(v) for k, v in (file_for or {}).items()}
+
+
 def trusted_caller(request, trusted_apps: dict, verify_token: Callable | None,
                    file_for: dict | None = None) -> Caller:
     """Resolve who is calling (see the module docstring)."""
+    file_for = _file_for(file_for)
     token = _bearer(request)
     if token is None:
         return Caller(error=(401, "a bearer token is required"))
@@ -88,7 +97,7 @@ def trusted_caller(request, trusted_apps: dict, verify_token: Callable | None,
     if not app:
         return Caller(error=(403, "caller is not a trusted app"))
     claimed = request.headers.get("X-Leap-App", "").strip()
-    if claimed and claimed != app and claimed in (file_for or {}).get(app, ()):
+    if claimed and claimed != app and claimed in file_for.get(app, ()):
         app = claimed
     return Caller(
         email=_header(request, "X-Leap-Actor-Email"),
@@ -110,9 +119,7 @@ class TrustedCallers:
     def __init__(self, trusted_apps: dict, verify_token: Callable | None, file_for: dict | None = None):
         self.trusted_apps = dict(trusted_apps)
         self.verify_token = verify_token
-        if any(isinstance(v, str) for v in (file_for or {}).values()):
-            raise TypeError("file_for maps an app to a set of apps, not to one string")
-        self.file_for = {k: frozenset(v) for k, v in (file_for or {}).items()}
+        self.file_for = _file_for(file_for)       # checked here too, so a bad config fails at boot
 
     def caller(self, request) -> Caller:
         c = request.environ.get(ENVIRON_KEY)
