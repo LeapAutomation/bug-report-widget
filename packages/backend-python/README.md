@@ -179,6 +179,11 @@ good token from a trusted app are `X-Leap-Actor-Email` / `-Name` believed, and `
 `X-Leap-App` is ignored, and the response says which won: `X-Leap-App-Used` and `X-Leap-App-Ignored` headers, `app` and
 `appIgnored` in the POST body.
 
+**Filing for another app (3.5.0).** `TrustedCallers(trusted_apps, verify_token, file_for={"leaphq": {"report", "fleet"}})`
+lets the named caller file a report INTO one of those apps by sending `X-Leap-App: report`; the report is stamped
+`report` and `X-Leap-App-Used` says so. Only the stamp on a new report changes: triage is still decided by the person.
+A claim outside the caller's set still loses, as above.
+
 `bug_report.identity` holds the person logic for an APP behind its own gateway (its `trusted_person()`, handed to
 `create_proxy_blueprint`): `trusted_person`, `trusted_identity`, `entra_claims`, `env_flag`. `trust_easyauth=True` believes
 EasyAuth's `X-Ms-Client-Principal`; `loopback_headers=True` (off by default) believes Tailscale Serve's headers from a

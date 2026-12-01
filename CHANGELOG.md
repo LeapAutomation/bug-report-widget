@@ -2,6 +2,16 @@
 
 All notable changes to this monorepo.
 
+## backends v3.5.0 - 2026-11-30 (`bug-report-py` 3.5.0)
+
+- **A trusted app may file into a named app's queue** (Ken, 2026-11-30). `TrustedCallers(..., file_for={"leaphq": {...}})`
+  maps an app to the apps it may file reports into. For that caller, an `X-Leap-App` naming one of them wins: the new
+  report is stamped with it, and `X-Leap-App-Used` and the POST body's `app` say so. Nothing else changes: the stamp is
+  read only when a report is filed, and who may triage is still the person (`BUG_ADMINS`), never the app. Any other
+  disagreeing claim still loses. For LeapHQ's connector, so an agent can file a bug in the daily report's queue. Off
+  unless the service passes `file_for`. Tests: `test_trust.py` (the claim wins only for the named caller and only into its
+  set; a string instead of a set is a TypeError; a report filed for another app does not make its filer a triager).
+
 ## widget v1.7.1 - 2026-11-28
 
 - **A refused answer or note says why.** On an app whose server answers `{error: {code, message}}` (LeapHQ), the reply box

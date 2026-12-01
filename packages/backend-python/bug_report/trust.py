@@ -24,6 +24,13 @@ can write ``azp`` into a token they made up.
   ``X-Leap-Actor-Email`` / ``-Name`` are believed; a ``X-Leap-App`` header that
   disagrees is ignored, and the response says which won (``X-Leap-App-Used`` /
   ``X-Leap-App-Ignored``; the POST body carries ``app`` and ``appIgnored``).
+* **Filing for another app (3.5.0):** ``file_for`` maps an app name to the
+  apps it may file reports INTO, e.g. ``{"leaphq": {"report", "fleet"}}``
+  (LeapHQ's connector files a bug in the daily report's queue). For such a
+  caller, an ``X-Leap-App`` naming one of those apps wins: it is the app a new
+  report is stamped with, and ``X-Leap-App-Used`` says so. It changes nothing
+  else: the app stamp is read only when a report is filed, and who may triage
+  is the person, never the app. Any other disagreeing claim still loses.
 """
 from __future__ import annotations
 
@@ -62,7 +69,8 @@ def _header(request, name: str) -> str:
     return unquote(request.headers.get(name, "")).strip()
 
 
-def trusted_caller(request, trusted_apps: dict, verify_token: Callable | None) -> Caller:
+def trusted_caller(request, trusted_apps: dict, verify_token: Callable | None,
+                   file_for: dict | None = None) -> Caller:
     """Resolve who is calling (see the module docstring)."""
     token = _bearer(request)
     if token is None:
@@ -80,6 +88,8 @@ def trusted_caller(request, trusted_apps: dict, verify_token: Callable | None) -
     if not app:
         return Caller(error=(403, "caller is not a trusted app"))
     claimed = request.headers.get("X-Leap-App", "").strip()
+    if claimed and claimed != app and claimed in (file_for or {}).get(app, ()):
+        app = claimed
     return Caller(
         email=_header(request, "X-Leap-Actor-Email"),
         name=_header(request, "X-Leap-Actor-Name"),
@@ -97,14 +107,17 @@ class TrustedCallers:
                          is_admin=callers.is_admin_in(BUG_ADMINS))
     """
 
-    def __init__(self, trusted_apps: dict, verify_token: Callable | None):
+    def __init__(self, trusted_apps: dict, verify_token: Callable | None, file_for: dict | None = None):
         self.trusted_apps = dict(trusted_apps)
         self.verify_token = verify_token
+        if any(isinstance(v, str) for v in (file_for or {}).values()):
+            raise TypeError("file_for maps an app to a set of apps, not to one string")
+        self.file_for = {k: frozenset(v) for k, v in (file_for or {}).items()}
 
     def caller(self, request) -> Caller:
         c = request.environ.get(ENVIRON_KEY)
         if c is None:
-            c = trusted_caller(request, self.trusted_apps, self.verify_token)
+            c = trusted_caller(request, self.trusted_apps, self.verify_token, self.file_for)
             request.environ[ENVIRON_KEY] = c
         return c
 
