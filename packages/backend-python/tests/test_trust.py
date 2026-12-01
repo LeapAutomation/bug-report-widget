@@ -52,6 +52,57 @@ def test_x_leap_app_loses_to_the_token_and_the_caller_says_which_won():
     assert c.app == "placements" and c.app_ignored == "leaphq"
 
 
+# ---- filing for another app (3.5.0): LeapHQ's connector files into a named app's queue ----
+
+FILE_FOR = {"placements": {"sealviewer"}}
+
+
+def test_a_caller_allowed_to_file_for_an_app_has_its_claim_win():
+    c = trusted_caller_with(FILE_FOR, app_headers(**{"X-Leap-App": "sealviewer"}))
+    assert (c.error, c.app, c.app_ignored, c.email) == (None, "sealviewer", None, "chris@example.com")
+
+
+def test_a_claim_outside_file_for_still_loses():
+    c = trusted_caller_with(FILE_FOR, app_headers(**{"X-Leap-App": "leaphq"}))
+    assert (c.app, c.app_ignored) == ("placements", "leaphq")
+
+
+def test_file_for_belongs_to_the_named_app_only():
+    # the seal viewer is not allowed to file for anyone, even an app placements may file for
+    c = trusted_caller_with({"placements": {"sealviewer", "report"}}, app_headers(azp=SEAL_ID, **{"X-Leap-App": "report"}))
+    assert (c.app, c.app_ignored) == ("sealviewer", "report")
+
+
+def test_file_for_must_be_sets_not_strings():
+    with pytest.raises(TypeError):
+        TrustedCallers(TRUSTED, verify, file_for={"placements": "sealviewer"})
+    # called on its own too: a string would be a substring test, letting "seal" win
+    with pytest.raises(TypeError):
+        trusted_caller_with({"placements": "sealviewer"}, app_headers(**{"X-Leap-App": "seal"}))
+
+
+def test_filing_for_another_app_stamps_the_report_and_says_so_but_admin_stays_the_persons():
+    from bug_report import InMemoryStore, create_blueprint
+    callers = TrustedCallers(TRUSTED, verify, file_for=FILE_FOR)
+    app = Flask(__name__)
+    app.register_blueprint(create_blueprint(store=InMemoryStore(), guard=callers.guard,
+                                            actor_identity=callers.actor_identity, app_stamp=callers.app_stamp,
+                                            is_admin=callers.is_admin_in(["ken@example.com"])))
+    c = app.test_client()
+    r = c.post("/bugs", json={"details": "x"}, headers=app_headers(**{"X-Leap-App": "sealviewer"}))
+    assert r.status_code == 201 and r.get_json()["app"] == "sealviewer" and "appIgnored" not in r.get_json()
+    assert r.headers["X-Leap-App-Used"] == "sealviewer"
+    bug_id = r.get_json()["id"]
+    # the claim does not make chris a triager
+    p = c.patch(f"/bugs/{bug_id}", json={"status": "closed"}, headers=app_headers(**{"X-Leap-App": "sealviewer"}))
+    assert p.status_code == 403
+
+
+def trusted_caller_with(file_for, headers):
+    with Flask(__name__).test_request_context("/", method="POST", headers=headers):
+        return trusted_caller(request, TRUSTED, verify, file_for)
+
+
 def test_a_percent_encoded_name_is_decoded():
     c = caller({**app_headers(), "X-Leap-Actor-Name": "Se%C3%A1n O%27Brien"})
     assert c.name == "Seán O'Brien"
