@@ -156,7 +156,9 @@ paths:
         Implementations MUST write an audit row on every successful
         transition. A non-blank `note` on a PATCH that does not change the
         status is recorded as its own row (from = to = the current status;
-        backends 3.6.0 — before, it was dropped with a 200). With status ==
+        backends 3.6.0 — before, it was dropped with a 200). Its `kind` is
+        null: an admin's context, unlike the reporter's `kind: note` row from
+        POST /bugs/{id}/note. With status ==
         current status, no field change and no note, the PATCH MUST be a
         no-op and write nothing.
 

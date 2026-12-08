@@ -260,6 +260,23 @@ def test_patch_same_status_with_a_note_and_a_field_change_keeps_both(client):
         ("open", "it is the belt"), ("open", "area: none -> Belt")]
 
 
+def test_duplicate_of_on_an_open_report_puts_the_note_on_the_decline_row_once(client):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    other = client.post("/bugs", json={"details": "y"}).get_json()["id"]
+    d = client.patch(f"/bugs/{bid}", json={"duplicateOf": other, "note": "same belt"}).get_json()
+    assert [(a["fromStatus"], a["toStatus"], a["note"]) for a in d["audit"][1:]] == [
+        ("open", "declined", f"duplicate of {other}: same belt")]
+
+
+def test_duplicate_of_on_a_declined_report_keeps_the_callers_note_once(client):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    other = client.post("/bugs", json={"details": "y"}).get_json()["id"]
+    client.patch(f"/bugs/{bid}", json={"status": "declined", "note": "no"})
+    d = client.patch(f"/bugs/{bid}", json={"duplicateOf": other, "note": "same belt"}).get_json()
+    assert [(a["toStatus"], a["note"]) for a in d["audit"][2:]] == [
+        ("declined", "same belt"), ("declined", f"duplicateOf: none -> {other}")]
+
+
 # ---------------------------------------------------------------------------
 # Screenshot
 # ---------------------------------------------------------------------------

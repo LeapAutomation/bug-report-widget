@@ -12,7 +12,9 @@ All notable changes to this monorepo.
   row, from = to = the current status, written before any field row. A blank note, no move and no field change is
   still a no-op. `notify` is unchanged: it still emails only on a move to resolved or declined. Both backends; spec
   text updated; Node backend 1.2.0. Tests: `test_blueprint.py` (note recorded on a settled report, with no status, beside a field change;
-  a blank note still a no-op) and `router.test.js`, all failing on 3.5.0.
+  a blank note still a no-op) and `router.test.js`; every case that records a note fails on 3.5.0. A duplicate with a note is pinned too: on an open report the
+  note goes once on the decline row, on a declined one it is its own row beside the field row. The note row has `kind`
+  null: an admin's context, not the reporter's `kind: note` from `POST /bugs/{id}/note`.
 
 ## backends v3.5.0 - 2026-11-30 (`bug-report-py` 3.5.0)
 
