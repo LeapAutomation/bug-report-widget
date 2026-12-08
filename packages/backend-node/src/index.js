@@ -201,6 +201,7 @@ export function createBugsRouter(opts = {}) {
       return res.status(400).json({ error: `status must be one of ${BUG_STATUSES.join(", ")}` });
     }
     let note = String(payload.note || "").slice(0, 500);
+    const givenNote = note.trim(); // the caller's own words, before a duplicate rewrites `note`
     const changedBy = String(payload.changedBy || defaultActorEmail || "admin").slice(0, 200);
     const changedByName = String(payload.changedByName || "").trim().slice(0, 200);
     // `notify` is accepted and ignored: no mailer here, so no `notified` either.
@@ -245,7 +246,11 @@ export function createBugsRouter(opts = {}) {
       newStatus = oldStatus;
     }
 
-    if (newStatus === oldStatus && !Object.keys(changes).length) {
+    // A note on a PATCH that does not move the status is its own row (from = to); it used to be
+    // dropped while the PATCH answered 200. A blank note, no move and no field change stays a no-op.
+    const declineRow = newStatus !== oldStatus;
+    const noteRow = declineRow ? "" : givenNote;
+    if (!declineRow && !Object.keys(changes).length && !noteRow) {
       // No-op: skip audit.
       const full = toBugFull(rec);
       full.audit = (await store.listAudit(rec.id)).map(withChangedByName);
@@ -253,7 +258,6 @@ export function createBugsRouter(opts = {}) {
     }
 
     const shown = (v) => (v === null || v === undefined ? "none" : String(v));
-    const declineRow = newStatus !== oldStatus;
     const described = Object.entries(changes)
       .filter(([k]) => !(declineRow && k === "duplicateOf"))
       .map(([k, v]) => `${k}: ${shown(rec[k])} -> ${shown(v)}`).join("; ").slice(0, 500);
@@ -264,6 +268,12 @@ export function createBugsRouter(opts = {}) {
       updated = await store.updateStatus(rec.id, newStatus);
       await store.appendAudit(rec.id, {
         changedAt: nowIso(), toStatus: newStatus, fromStatus: oldStatus, changedBy, changedByName, note,
+      });
+    }
+    if (noteRow) {
+      await store.appendAudit(rec.id, {
+        changedAt: nowIso(), toStatus: updated.status, fromStatus: updated.status, changedBy, changedByName,
+        note: noteRow,
       });
     }
     if (described) {

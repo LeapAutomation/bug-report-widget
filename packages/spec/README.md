@@ -11,7 +11,7 @@ If you add a field to the wire format, change it here first. The e2e contract su
 
 ## Audit-flow invariant
 
-The spec is intentionally quiet about *who* can call each route — that's the consuming app's call. But it pins down one behavior every backend MUST get right: **every successful `PATCH` MUST append an audit row**, and a no-op patch (same → same) MUST NOT. The contract test in `../../e2e/contract.spec.ts` enforces both.
+The spec is intentionally quiet about *who* can call each route — that's the consuming app's call. But it pins down one behavior every backend MUST get right: **every successful `PATCH` MUST append an audit row**, and a no-op patch (same → same, no field change, no note) MUST NOT. A note sent without a status change is recorded as its own row, never dropped. The contract test in `../../e2e/test_contract.py` enforces both.
 
 
 ## The lifecycle contract

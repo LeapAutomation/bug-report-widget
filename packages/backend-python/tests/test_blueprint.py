@@ -226,6 +226,57 @@ def test_patch_noop_when_same_status(client):
     assert len(audit) == 1
 
 
+@pytest.mark.parametrize("note", [None, "", "   "])
+def test_patch_same_status_with_a_blank_note_is_still_a_no_op(client, note):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    client.patch(f"/bugs/{bid}", json={"status": "open", "note": note})
+    assert len(client.get(f"/bugs/{bid}").get_json()["audit"]) == 1
+
+
+def test_patch_same_status_with_a_note_records_the_note(client):
+    """A note on a settled report used to come back 200 with the note nowhere (LeapHQ bug-20261206-143336-40aaf4)."""
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    client.patch(f"/bugs/{bid}", json={"status": "triaged", "note": "looking"})
+    client.patch(f"/bugs/{bid}", json={"status": "resolved", "note": "fixed"})
+    r = client.patch(f"/bugs/{bid}", json={"status": "resolved", "note": "and shipped in #630"})
+    assert r.status_code == 200
+    row = r.get_json()["audit"][-1]
+    assert (row["fromStatus"], row["toStatus"], row["note"]) == ("resolved", "resolved", "and shipped in #630")
+    assert len(client.get(f"/bugs/{bid}").get_json()["audit"]) == 4
+
+
+def test_patch_with_a_note_and_no_status_records_the_note(client):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    # status omitted needs a triage field; an unchanged one plus a note is the note alone
+    client.patch(f"/bugs/{bid}", json={"area": "Belt"})
+    r = client.patch(f"/bugs/{bid}", json={"area": "Belt", "note": "still Belt"})
+    assert [a["note"] for a in r.get_json()["audit"][1:]] == ["area: none -> Belt", "still Belt"]
+
+
+def test_patch_same_status_with_a_note_and_a_field_change_keeps_both(client):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    r = client.patch(f"/bugs/{bid}", json={"status": "open", "note": "it is the belt", "area": "Belt"})
+    assert [(a["toStatus"], a["note"]) for a in r.get_json()["audit"][1:]] == [
+        ("open", "it is the belt"), ("open", "area: none -> Belt")]
+
+
+def test_duplicate_of_on_an_open_report_puts_the_note_on_the_decline_row_once(client):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    other = client.post("/bugs", json={"details": "y"}).get_json()["id"]
+    d = client.patch(f"/bugs/{bid}", json={"duplicateOf": other, "note": "same belt"}).get_json()
+    assert [(a["fromStatus"], a["toStatus"], a["note"]) for a in d["audit"][1:]] == [
+        ("open", "declined", f"duplicate of {other}: same belt")]
+
+
+def test_duplicate_of_on_a_declined_report_keeps_the_callers_note_once(client):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    other = client.post("/bugs", json={"details": "y"}).get_json()["id"]
+    client.patch(f"/bugs/{bid}", json={"status": "declined", "note": "no"})
+    d = client.patch(f"/bugs/{bid}", json={"duplicateOf": other, "note": "same belt"}).get_json()
+    assert [(a["toStatus"], a["note"]) for a in d["audit"][2:]] == [
+        ("declined", "same belt"), ("declined", f"duplicateOf: none -> {other}")]
+
+
 # ---------------------------------------------------------------------------
 # Screenshot
 # ---------------------------------------------------------------------------

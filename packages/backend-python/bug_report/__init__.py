@@ -46,7 +46,7 @@ from .models import (
     valid_bug_id,
 )
 
-__version__ = "3.5.0"
+__version__ = "3.6.0"
 
 from . import contract
 from .contract import (
