@@ -1,6 +1,6 @@
 {
   "name": "bug-report-node",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Express router + storage interface implementing the bug-report-widget API spec.",
   "main": "src/index.js",
   "type": "module",

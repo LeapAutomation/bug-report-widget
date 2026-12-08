@@ -154,7 +154,11 @@ paths:
 
 
         Implementations MUST write an audit row on every successful
-        transition and MUST be no-op when status == current status.
+        transition. A non-blank `note` on a PATCH that does not change the
+        status is recorded as its own row (from = to = the current status;
+        backends 3.6.0 — before, it was dropped with a 200). With status ==
+        current status, no field change and no note, the PATCH MUST be a
+        no-op and write nothing.
 
         `notify` (backends 2.2.0, optional, default false) asks the server to
         email the reporter. It is acted on only when the status actually

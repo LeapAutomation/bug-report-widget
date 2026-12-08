@@ -2,6 +2,18 @@
 
 All notable changes to this monorepo.
 
+## backends v3.6.0 - 2026-12-08 (`bug-report-py` 3.6.0)
+
+- **A note without a status change is recorded, not dropped.** A PATCH carrying a `note` that left the status where
+  it was answered 200 with the full report and wrote nothing: with no field change it returned early as a no-op, and
+  with one only the field's row was written. A same-status PATCH is the only way to add context to a settled report
+  (LeapHQ's connector, `update_bug_report`), so the caller believed it had added to the audit trail when it had not
+  (LeapHQ bug-20261206-143336-40aaf4). Now a non-blank note on a PATCH that does not move the status is its own audit
+  row, from = to = the current status, written before any field row. A blank note, no move and no field change is
+  still a no-op. `notify` is unchanged: it still emails only on a move to resolved or declined. Both backends; spec
+  text updated; Node backend 1.2.0. Tests: `test_blueprint.py` (note recorded on a settled report, with no status, beside a field change;
+  a blank note still a no-op) and `router.test.js`, all failing on 3.5.0.
+
 ## backends v3.5.0 - 2026-11-30 (`bug-report-py` 3.5.0)
 
 - **A trusted app may file into a named app's queue** (Ken, 2026-11-30). `TrustedCallers(..., file_for={"leaphq": {...}})`

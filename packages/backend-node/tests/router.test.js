@@ -216,6 +216,27 @@ for (const [name, makeStore] of STORES) {
     });
   });
 
+  test(`[${name}] PATCH same status with a note records the note`, async () => {
+    await withApp(makeStore, null, async ({ server }) => {
+      const id = (await (await fetch(url(server, "/bugs"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ details: "x" }),
+      })).json()).id;
+      const send = (body) => fetch(url(server, `/bugs/${id}`), {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      await send({ status: "open", note: "   " });
+      let audit = (await (await fetch(url(server, `/bugs/${id}`))).json()).audit;
+      assert.equal(audit.length, 1, "a blank note is still a no-op");
+      const r = await send({ status: "open", note: "context for later" });
+      assert.equal(r.status, 200);
+      audit = (await (await fetch(url(server, `/bugs/${id}`))).json()).audit;
+      assert.equal(audit.length, 2, "the note must land as a row");
+      const row = audit[audit.length - 1];
+      assert.deepEqual([row.fromStatus, row.toStatus, row.note], ["open", "open", "context for later"]);
+    });
+  });
+
   test(`[${name}] PATCH invalid status => 400`, async () => {
     await withApp(makeStore, null, async ({ server }) => {
       const id = (await (await fetch(url(server, "/bugs"), {

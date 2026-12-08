@@ -394,6 +394,7 @@ def create_blueprint(
         if not (has_triage and not new_status) and new_status not in BUG_STATUSES:
             return jsonify({"error": f"status must be one of {BUG_STATUSES}"}), 400
         note = (payload.get("note") or "")[:500]
+        given_note = note.strip()  # the caller's own words, before a duplicate rewrites `note`
         old = bug.status
         changes, refused = _triage_changes(bug, payload)
         if refused:
@@ -425,12 +426,17 @@ def create_blueprint(
         changed_by, changed_by_name, closer_email = _admin_actor(payload)
 
         old_status = old
-        if new_status == old_status and not changes:
+        decline_row = new_status != old_status
+        # A note on a PATCH that does not move the status is its own row (from = to). It used to be
+        # dropped: same status and no field change returned the report as a no-op, with ok and no trace,
+        # and with a field change only the field's row was written. A same-status PATCH is the only way
+        # to add context to a settled report, so a note sent that way must land or be refused, never lost.
+        note_row = given_note if not decline_row else ""
+        if not decline_row and not changes and not note_row:
             # No-op: don't write a meaningless audit row.
             return jsonify(_detail(bug))
 
         # What the audit row for the fields says, worked out against the record as it is NOW.
-        decline_row = new_status != old_status
         described = _describe(bug, {a: v for a, v in changes.items()
                                     if not (decline_row and a == "duplicate_of")})
         if changes or decline_row:
@@ -450,6 +456,15 @@ def create_blueprint(
                 changed_by=changed_by,
                 changed_by_name=changed_by_name,
                 note=note,
+            ))
+        if note_row:
+            store.append_audit(bug_id, AuditEntry(
+                changed_at=_now_iso(),
+                to_status=bug.status,
+                from_status=bug.status,
+                changed_by=changed_by,
+                changed_by_name=changed_by_name,
+                note=note_row,
             ))
         if described:
             store.append_audit(bug_id, AuditEntry(
