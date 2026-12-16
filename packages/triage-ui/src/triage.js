@@ -369,8 +369,13 @@
       if (REASON_REQUIRED_FOR.indexOf(to) !== -1) {
         // The server refuses a reason-less decline; ask here so that
         // refusal is never what the admin meets.
-        note = (opts.prompt || prompt)("Why is this being declined? (recorded in the report's history)") || "";
-        note = note.trim();
+        var askWhy = opts.prompt || prompt;
+        var why = "Why is this being declined? (recorded in the report's history)";
+        note = (askWhy(why) || "").trim();
+        // The server refuses a longer note; ask again with the words still there.
+        while (note.length > MESSAGE_MAX_CHARS) {
+          note = (askWhy(why + "\nAt most " + MESSAGE_MAX_CHARS + " characters; this is " + note.length + ".", note) || "").trim();
+        }
         if (!note) return;
       }
       btn.disabled = true;
@@ -380,7 +385,11 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: to, note: note }),
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (!res.ok) {
+          var refused = {};
+          try { refused = await res.json(); } catch (e) { /* no body */ }
+          throw new Error((refused && refused.error) || "HTTP " + res.status);
+        }
         await load();
         if (typeof opts.onChange === "function") opts.onChange();
       } catch (e) {
@@ -401,7 +410,7 @@
     });
 
     load();
-    return { reload: load, state: state, ask: ask };
+    return { reload: load, state: state, ask: ask, transition: transition };
   }
 
   var api = {

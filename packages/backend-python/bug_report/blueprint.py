@@ -393,8 +393,12 @@ def create_blueprint(
         has_triage = any(f in payload for f in contract.TRIAGE_FIELDS)
         if not (has_triage and not new_status) and new_status not in BUG_STATUSES:
             return jsonify({"error": f"status must be one of {BUG_STATUSES}"}), 400
-        note = (payload.get("note") or "")[:500]
-        given_note = note.strip()  # the caller's own words, before a duplicate rewrites `note`
+        note = str(payload.get("note") or "").strip()
+        # Refused, never cut: a note over 500 characters used to be stored cut short with a 200.
+        too_long = _too_long("note", note)
+        if too_long:
+            return jsonify({"error": too_long}), 400
+        given_note = note  # the caller's own words, before a duplicate rewrites `note`
         old = bug.status
         changes, refused = _triage_changes(bug, payload)
         if refused:
@@ -502,14 +506,19 @@ def create_blueprint(
 
     # ----- the conversation: ask, answer, note, read (contract v4, 3.4.0) ----
 
+    def _too_long(key, text) -> str | None:
+        """Why this text is refused, or None: every message on a report has the contract's one limit."""
+        if len(text) > contract.MESSAGE_MAX_CHARS:
+            return f"{key} is at most {contract.MESSAGE_MAX_CHARS} characters"
+        return None
+
     def _message(payload, key):
         """The text of a question, answer or note, or a (status, error) refusal. Never cut short."""
         text = str(payload.get(key) or "").strip()
         if not text:
             return None, (400, f"{key} is required")
-        if len(text) > contract.MESSAGE_MAX_CHARS:
-            return None, (400, f"{key} is at most {contract.MESSAGE_MAX_CHARS} characters")
-        return text, None
+        too_long = _too_long(key, text)
+        return (None, (400, too_long)) if too_long else (text, None)
 
     def _conversation_row(bug, kind, text, by, by_name, at=None):
         store.append_audit(bug.id, AuditEntry(

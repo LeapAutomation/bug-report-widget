@@ -140,6 +140,7 @@ export interface BugPatch {
   owner?: string | null;
   parentId?: string | null;
   duplicateOf?: string | null;
+  /** ≤ 2000 chars; longer is a 400 (backends 3.6.1). */
   note?: string;
   changedBy?: string;
   changedByName?: string;

@@ -200,7 +200,8 @@ paths:
                   nullable: true
                 note:
                   type: string
-                  maxLength: 500
+                  maxLength: 2000
+                  description: Why, or context. At most 2000 characters (report-contract.json `limits.messageMaxChars`); longer is a 400 and changes nothing, never cut (backends 3.6.1).
                 changedBy:
                   type: string
                   description: Admin identity, when not derivable from auth.

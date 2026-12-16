@@ -206,6 +206,15 @@ def test_the_conversation_routes_and_bodies_are_in_the_spec_and_both_types():
         assert "kind" in t[t.index("AuditEntry"):]
 
 
+def test_the_patch_notes_limit_in_the_spec_is_the_contracts():
+    """The PATCH note's own limit was 500, and cut; it is the contract's message limit, and refused."""
+    from bug_report import contract
+    text = SPEC.read_text()
+    block = text[text.index("                note:\n"):]
+    block = block[:block.index("changedBy:")]
+    assert f"maxLength: {contract.MESSAGE_MAX_CHARS}\n" in block
+
+
 def test_the_package_version_is_one_number():
     """`__version__` said 3.2.0 through the whole of 3.3.0: one source, checked."""
     import bug_report

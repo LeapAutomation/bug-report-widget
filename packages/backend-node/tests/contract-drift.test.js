@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { APP_PRODUCTS, BUG_STATUSES, KINDS, KIND_TAGS, PRIORITIES, TRIAGE_FIELDS, kindFromTags } from "../src/models.js";
+import { APP_PRODUCTS, BUG_STATUSES, KINDS, KIND_TAGS, MESSAGE_MAX_CHARS, PRIORITIES, TRIAGE_FIELDS, kindFromTags } from "../src/models.js";
 
 const SPEC = JSON.parse(readFileSync(new URL("../../spec/report-contract.json", import.meta.url), "utf8"));
 
@@ -15,6 +15,7 @@ test("the mirror matches report-contract.json", () => {
   assert.deepEqual(PRIORITIES, SPEC.priorities);
   assert.deepEqual(APP_PRODUCTS, SPEC.appProducts);
   assert.deepEqual(TRIAGE_FIELDS, SPEC.triageFields);
+  assert.equal(MESSAGE_MAX_CHARS, SPEC.limits.messageMaxChars);
 });
 
 test("kind is derived from tags as in the contract", () => {

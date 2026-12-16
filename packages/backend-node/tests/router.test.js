@@ -10,6 +10,7 @@ import path from "node:path";
 
 import express from "express";
 import { createBugsRouter, InMemoryStore, FilesystemStore, validBugId } from "../src/index.js";
+import { MESSAGE_MAX_CHARS } from "../src/models.js";
 
 // 1x1 transparent PNG.
 const TINY_PNG = Buffer.from(
@@ -237,6 +238,32 @@ for (const [name, makeStore] of STORES) {
       const both = await (await send({ status: "open", note: "it is the belt", area: "Belt" })).json();
       assert.deepEqual(both.audit.slice(-2).map((a) => [a.toStatus, a.note]),
         [["open", "it is the belt"], ["open", "area: none -> Belt"]]);
+    });
+  });
+
+  test(`[${name}] PATCH keeps a long note whole and refuses one over the limit`, async () => {
+    await withApp(makeStore, null, async ({ server }) => {
+      const id = (await (await fetch(url(server, "/bugs"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ details: "x" }),
+      })).json()).id;
+      const send = (body) => fetch(url(server, `/bugs/${id}`), {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const max = MESSAGE_MAX_CHARS;
+      const long = await send({ status: "triaged", note: "y".repeat(max + 1) });
+      assert.equal(long.status, 400);
+      assert.equal((await long.json()).error, `note is at most ${max} characters`);
+      const after = await (await fetch(url(server, `/bugs/${id}`))).json();
+      assert.deepEqual([after.status, after.audit.length], ["open", 1], "a refused note changes nothing");
+      const kept = await (await send({ status: "triaged", note: "y".repeat(max) })).json();
+      assert.equal(kept.audit[kept.audit.length - 1].note, "y".repeat(max));
+      const other = (await (await fetch(url(server, "/bugs"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ details: "y" }),
+      })).json()).id;
+      const dup = await (await send({ duplicateOf: other, note: "y".repeat(max) + "\n" })).json();
+      assert.equal(dup.audit[dup.audit.length - 1].note, `duplicate of ${other}: ` + "y".repeat(max));
     });
   });
 

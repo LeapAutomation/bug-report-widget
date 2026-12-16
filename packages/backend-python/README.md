@@ -269,7 +269,7 @@ The PostgreSQL tests use a real server: set `BUG_REPORT_PG_DSN` (a server you ca
 
 ## Invariants enforced
 
-- **Every successful PATCH writes an audit row.** A no-op (status == current status, no field change, no note) MUST NOT add a row. A non-blank note without a status change is its own row (from = to), never dropped.
+- **Every successful PATCH writes an audit row.** A no-op (status == current status, no field change, no note) MUST NOT add a row. A non-blank note without a status change is its own row (from = to), never dropped. A note over 2000 characters is a 400, never cut.
 - **Screenshot is optional always.** POST without one returns 201.
 - **`addedBy=agent` auto-adds `agent-self-report` tag.** Agent-filed bugs are first-class entries in the same queue, marked so admins can spot them.
 - **Body limits server-enforced.** 10 KB details, 5 MB screenshot. Form/JSON both supported.
