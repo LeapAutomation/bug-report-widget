@@ -393,7 +393,10 @@ def create_blueprint(
         has_triage = any(f in payload for f in contract.TRIAGE_FIELDS)
         if not (has_triage and not new_status) and new_status not in BUG_STATUSES:
             return jsonify({"error": f"status must be one of {BUG_STATUSES}"}), 400
-        note = (payload.get("note") or "")[:500]
+        note = str(payload.get("note") or "")
+        # Refused, never cut: a note over 500 characters used to be stored cut short with a 200.
+        if len(note) > contract.MESSAGE_MAX_CHARS:
+            return jsonify({"error": f"note is at most {contract.MESSAGE_MAX_CHARS} characters"}), 400
         given_note = note.strip()  # the caller's own words, before a duplicate rewrites `note`
         old = bug.status
         changes, refused = _triage_changes(bug, payload)

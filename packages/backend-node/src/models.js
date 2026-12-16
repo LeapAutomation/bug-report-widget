@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 
 export const BUG_DETAILS_MAX = 10 * 1024;          // 10 KB
+export const MESSAGE_MAX_CHARS = 2000;             // report-contract.json limits.messageMaxChars
 export const BUG_SCREENSHOT_MAX = 5 * 1024 * 1024;  // 5 MB decoded
 
 export const BUG_STATUSES = ["open", "triaged", "resolved", "declined"];

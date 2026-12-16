@@ -245,6 +245,18 @@ def test_patch_same_status_with_a_note_records_the_note(client):
     assert len(client.get(f"/bugs/{bid}").get_json()["audit"]) == 4
 
 
+@pytest.mark.parametrize("status", ["open", "triaged"])   # a note alone, and a note with a move
+def test_patch_keeps_a_long_note_whole_and_refuses_one_over_the_limit(client, status):
+    """A note was stored cut at 500 characters with a 200 (LeapHQ bug-20261215-135951-0cc603)."""
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    r = client.patch(f"/bugs/{bid}", json={"status": status, "note": "y" * 2001, "area": "Belt"})
+    assert r.status_code == 400 and r.get_json()["error"] == "note is at most 2000 characters"
+    got = client.get(f"/bugs/{bid}").get_json()
+    assert (got["status"], got["area"], len(got["audit"])) == ("open", None, 1), "a refused note changes nothing"
+    r = client.patch(f"/bugs/{bid}", json={"status": status, "note": "y" * 2000})
+    assert r.status_code == 200 and r.get_json()["audit"][-1]["note"] == "y" * 2000
+
+
 def test_patch_with_a_note_and_no_status_records_the_note(client):
     bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
     # status omitted needs a triage field; an unchanged one plus a note is the note alone
