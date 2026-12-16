@@ -119,7 +119,7 @@ class BugPatch(TypedDict, total=False):
     owner: str | None
     parentId: str | None
     duplicateOf: str | None  # also declines the report: note "duplicate of <id>"
-    note: str
+    note: str  # <= 2000 chars; longer is a 400 (backends 3.6.1)
     changedBy: str
     changedByName: str
     notify: bool  # email the reporter on resolved/declined; needs note (backends 2.2.0)

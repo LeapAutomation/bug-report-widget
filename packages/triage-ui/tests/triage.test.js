@@ -279,6 +279,42 @@ describe("asking the reporter (contract v4)", () => {
   });
 });
 
+describe("declining", () => {
+  function mountDecline(prompts, answer) {
+    const sent = [], asked = [], errors = [];
+    const list = { innerHTML: "", querySelectorAll: () => [] };
+    const root = { ownerDocument: {}, innerHTML: "", addEventListener() {},
+                   querySelector: (sel) => (sel === ".bugt-list" ? list : null) };
+    const fetch = async (url, init) => {
+      if (init && init.method === "PATCH") { sent.push(JSON.parse(init.body)); return answer; }
+      return { ok: true, status: 200, json: async () => ({ bugs: [] }) };
+    };
+    const prompt = (msg, was) => { asked.push([msg, was]); return prompts.shift(); };
+    const view = triage.mount({ root, fetch, prompt, endpoint: "/api/bugs", onError: (e) => errors.push(e.message) });
+    return { view, sent, asked, errors };
+  }
+  const OK = { ok: true, status: 200, json: async () => ({}) };
+
+  it("asks again for a reason over the limit, with the words kept, and sends nothing until it fits", async () => {
+    const long = "y".repeat(2001);
+    const { view, sent, asked } = mountDecline([long, "shorter"], OK);
+    await view.transition("bug-1", "declined", {});
+    assert.equal(asked.length, 2);
+    assert.match(asked[1][0], /At most 2000 characters; this is 2001\./);
+    assert.equal(asked[1][1], long);
+    assert.deepEqual(sent, [{ status: "declined", note: "shorter" }]);
+    const gaveUp = mountDecline([long, null], OK);
+    await gaveUp.view.transition("bug-1", "declined", {});
+    assert.deepEqual(gaveUp.sent, []);
+  });
+
+  it("shows the server's reason when a move is refused", async () => {
+    const { view, errors } = mountDecline(["why"], { ok: false, status: 400, json: async () => ({ error: "note is at most 2000 characters" }) });
+    await view.transition("bug-1", "declined", {});
+    assert.deepEqual(errors, ["note is at most 2000 characters"]);
+  });
+});
+
 describe("marking read (contract v4)", () => {
   it("sends the time of the latest answer or note it showed", () => {
     const { lastReporterMessageAt } = triage._internals;

@@ -201,12 +201,12 @@ export function createBugsRouter(opts = {}) {
     if (!(hasTriage && !newStatus) && !BUG_STATUSES.includes(newStatus)) {
       return res.status(400).json({ error: `status must be one of ${BUG_STATUSES.join(", ")}` });
     }
-    let note = String(payload.note || "");
+    let note = String(payload.note || "").trim();
     // Refused, never cut: a note over 500 characters used to be stored cut short with a 200.
     if (note.length > MESSAGE_MAX_CHARS) {
       return res.status(400).json({ error: `note is at most ${MESSAGE_MAX_CHARS} characters` });
     }
-    const givenNote = note.trim(); // the caller's own words, before a duplicate rewrites `note`
+    const givenNote = note; // the caller's own words, before a duplicate rewrites `note`
     const changedBy = String(payload.changedBy || defaultActorEmail || "admin").slice(0, 200);
     const changedByName = String(payload.changedByName || "").trim().slice(0, 200);
     // `notify` is accepted and ignored: no mailer here, so no `notified` either.

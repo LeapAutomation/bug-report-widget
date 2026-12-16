@@ -258,6 +258,12 @@ for (const [name, makeStore] of STORES) {
       assert.deepEqual([after.status, after.audit.length], ["open", 1], "a refused note changes nothing");
       const kept = await (await send({ status: "triaged", note: "y".repeat(max) })).json();
       assert.equal(kept.audit[kept.audit.length - 1].note, "y".repeat(max));
+      const other = (await (await fetch(url(server, "/bugs"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ details: "y" }),
+      })).json()).id;
+      const dup = await (await send({ duplicateOf: other, note: "y".repeat(max) + "\n" })).json();
+      assert.equal(dup.audit[dup.audit.length - 1].note, `duplicate of ${other}: ` + "y".repeat(max));
     });
   });
 

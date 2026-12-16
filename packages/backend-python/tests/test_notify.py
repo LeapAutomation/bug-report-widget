@@ -111,6 +111,16 @@ def test_a_failing_send_still_resolves_and_writes_the_failure_row(store):
     assert store.get_bug(bid).status == "resolved"
 
 
+def test_notify_emails_a_long_note_whole(store):
+    """The email carried the note cut at 500 characters (LeapHQ bug-20261215-135951-0cc603)."""
+    n = FakeNotifier()
+    c = make(store, n)
+    bid = file_as_ana(c)
+    to_triaged(c, bid)
+    assert patch(c, bid, status="resolved", note="y" * 2000, notify=True).status_code == 200
+    assert [s.note for s in n.sent] == ["y" * 2000]
+
+
 def test_a_notifier_that_raises_with_no_message_still_gives_a_reason(store):
     c = make(store, FakeNotifier(fail=RuntimeError()))
     bid = file_as_ana(c)

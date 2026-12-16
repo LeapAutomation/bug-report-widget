@@ -257,6 +257,13 @@ def test_patch_keeps_a_long_note_whole_and_refuses_one_over_the_limit(client, st
     assert r.status_code == 200 and r.get_json()["audit"][-1]["note"] == "y" * 2000
 
 
+def test_duplicate_of_keeps_a_long_note_whole(client):
+    bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
+    other = client.post("/bugs", json={"details": "y"}).get_json()["id"]
+    r = client.patch(f"/bugs/{bid}", json={"duplicateOf": other, "note": "y" * 2000 + "\n"})   # trimmed, then measured
+    assert r.status_code == 200 and r.get_json()["audit"][-1]["note"] == f"duplicate of {other}: " + "y" * 2000
+
+
 def test_patch_with_a_note_and_no_status_records_the_note(client):
     bid = client.post("/bugs", json={"details": "x"}).get_json()["id"]
     # status omitted needs a triage field; an unchanged one plus a note is the note alone

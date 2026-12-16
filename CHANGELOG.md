@@ -2,15 +2,17 @@
 
 All notable changes to this monorepo.
 
-## backends v3.6.1 - 2026-12-15 (`bug-report-py` 3.6.1)
+## backends v3.6.1, triage-ui v1.2.1 - 2026-12-15 (`bug-report-py` 3.6.1)
 
 - **A long note on a PATCH is refused, not cut.** A `note` over 500 characters was stored cut at 500 and answered 200, so
   a reply ended mid-sentence in the audit trail, and in the reporter's email with `notify`, while its writer believed it
   had landed whole (LeapHQ bug-20261215-135951-0cc603). The limit is now the contract's `limits.messageMaxChars` (2000),
   the one questions, answers and reporters' notes already had; longer is a 400 naming the limit, checked before anything
   is written. Both backends; Node backend 1.2.1. No contract change: `report-contract.json` is untouched. Tests:
-  `test_blueprint.py` and `router.test.js` (2000 characters kept whole; 2001 refused with the report unchanged), and
-  `test_spec_drift.py` holds `openapi.yaml` to the limit.
+  `test_blueprint.py` and `router.test.js` (2000 characters kept whole, with `duplicateOf` too; 2001 refused with the report unchanged),
+  `test_notify.py` (the email carries it whole), and `test_spec_drift.py` holds `openapi.yaml` to the limit.
+- **triage-ui 1.2.1:** a decline reason over the limit is asked for again with the words kept, and a refused move shows
+  the server's reason instead of "HTTP 400".
 
 ## backends v3.6.0 - 2026-12-08 (`bug-report-py` 3.6.0)
 
